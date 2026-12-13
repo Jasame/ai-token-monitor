@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="zh-Hans">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>总览 · AI 用量监测</title>
+<script src="/analytics.js"></script>
+<link rel="stylesheet" href="/style.css">
+
+<script src="/insights.js" defer></script>
+<script src="/app.js" defer></script>
+</head>
+<body>
+<main><nav aria-label="主要页面"><div class="brand"><span aria-hidden="true"><i></i><i></i><i></i></span>Token Monitor</div><a href="/" aria-current="page">总览</a><a href="/activity">活动日历</a><a href="/trends">趋势对比</a><a href="/models">模型明细</a><a href="/audit">采样核对</a><a href="/sources">数据来源</a><a href="/pricing">模型价格</a><div class="appearance" role="group" aria-label="外观"><button data-mode="system" title="跟随系统" aria-label="跟随系统"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 4h18v13H3z M12 17v3 M8 20h8"/></svg></button><button data-mode="light" title="浅色" aria-label="浅色"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M17 12a5 5 0 1 1-10 0 5 5 0 1 1 10 0 M12 2v2 M12 20v2 M2 12h2 M20 12h2 M5 5l1.5 1.5 M17.5 17.5L19 19 M5 19l1.5-1.5 M17.5 6.5L19 5"/></svg></button><button data-mode="dark" title="深色" aria-label="深色"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20.5 15A9 9 0 0 1 9 3.5 9 9 0 1 0 20.5 15Z"/></svg></button></div></nav>
+<header class="mast">
+  <div><h1>用量总览</h1></div>
+  <div class="status" role="status"><span id="phase">正在连接</span><small id="stamp">等待首次采样</small></div>
+</header>
+<p id="sample-notice" class="sample-notice" role="status" hidden></p>
+<section class="summary" aria-label="累计汇总">
+  <article><h2>累计用量 · tokens</h2><strong id="total">—</strong><p id="excluded">正在汇总模型</p></article>
+  <article><h2>缓存读取 · tokens</h2><strong id="cache">—</strong><p id="other">其余 tokens —</p></article>
+  <article><h2>累计估价 · USD</h2><strong id="cost">—</strong><p id="covered">可估价版本 —</p></article>
+</section>
+<div class="overview-grid"><section class="panel daily"><div class="section-head"><h2>近 14 天</h2><div class="trend-ranges"><button aria-pressed="true" id="daily-count">用量</button><button id="daily-cost" aria-pressed="false">费用</button></div></div>
+<div class="legend"><span><i></i>缓存读取</span><span><i></i>其余 tokens</span></div>
+<div id="daily-bars"></div><p id="daily-detail" class="quiet"></p></section>
+<section class="panel ranking"><div class="section-head"><div><h2>模型排行</h2></div>
+<label><select aria-label="排行指标" id="rank-metric"><option value="total">用量 · tokens</option><option value="low">费用 · USD</option></select></label></div>
+<div class="legend"><span><i></i>缓存读取</span><span><i></i>其余 tokens</span></div><ol id="rank-list"></ol></section>
+</div><div class="charts">
+<section class="panel">
+<h2>用量与费用构成</h2>
+<div class="legend"><span><i></i>缓存读取</span><span><i></i>其余 tokens</span></div>
+<div class="rings" id="cache-rings"></div><p class="quiet" id="cost-split">等待本机用量</p>
+</section>
+<section class="panel">
+<h2>Codex 会话日志来源</h2>
+<p class="quiet">计入图表范围的 Codex tokens</p>
+<p class="chart-label">.jsonl <output id="plain">—</output></p>
+<progress id="plain-bar" value="0" max="1" aria-label="未压缩日志累计用量 · tokens"></progress>
+<p class="chart-label">.jsonl.zst <output id="compressed">—</output></p>
+<progress id="compressed-bar" class="compressed" value="0" max="1" aria-label="压缩日志累计用量 · tokens"></progress>
+</section>
+</div>
+<footer>仅本机 · UTC+8</footer></main>
+</body>
+</html>

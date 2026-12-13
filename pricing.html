@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="zh-Hans">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>模型价格 · AI 用量监测</title>
+<script src="/analytics.js"></script>
+<link rel="stylesheet" href="/style.css">
+
+<script src="/app.js" defer></script>
+</head>
+<body>
+<main><nav aria-label="主要页面"><div class="brand"><span aria-hidden="true"><i></i><i></i><i></i></span>Token Monitor</div><a href="/">总览</a><a href="/activity">活动日历</a><a href="/trends">趋势对比</a><a href="/models">模型明细</a><a href="/audit">采样核对</a><a href="/sources">数据来源</a><a href="/pricing" aria-current="page">模型价格</a><div class="appearance" role="group" aria-label="外观"><button data-mode="system" title="跟随系统" aria-label="跟随系统"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 4h18v13H3z M12 17v3 M8 20h8"/></svg></button><button data-mode="light" title="浅色" aria-label="浅色"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M17 12a5 5 0 1 1-10 0 5 5 0 1 1 10 0 M12 2v2 M12 20v2 M2 12h2 M20 12h2 M5 5l1.5 1.5 M17.5 17.5L19 19 M5 19l1.5-1.5 M17.5 6.5L19 5"/></svg></button><button data-mode="dark" title="深色" aria-label="深色"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20.5 15A9 9 0 0 1 9 3.5 9 9 0 1 0 20.5 15Z"/></svg></button></div></nav>
+<header class="mast">
+  <div><h1>模型价格</h1></div>
+  <div class="status" role="status"><span id="phase">正在连接</span><small id="stamp">等待首次采样</small></div>
+</header>
+<p id="sample-notice" class="sample-notice" role="status" hidden></p>
+<section class="panel">
+<div class="section-head"><div><h2>每百万 tokens · USD</h2><p id="rate-summary" class="quiet"></p></div>
+<div class="controls"><label>搜索模型<input id="rate-search" type="search" placeholder="模型名称或代号"></label>
+<label>定价范围<select id="rate-filter"><option value="all">全部</option><option value="rated">已有费率</option><option value="unknown">未定价</option></select></label></div></div>
+<p class="quiet note" id="rate-note"></p>
+<div class="table-scroll" tabindex="0"><table><thead><tr><th>模型</th><th>输入</th><th>缓存读取</th><th>短时写入</th><th>长时写入</th><th>输出</th><th>定价依据</th></tr></thead><tbody id="rate-rows"></tbody></table></div>
+<details class="rate-help"><summary>费率与估算规则</summary>
+<p>全部历史用量按本表回算。费用为 API 等值估算，未计入订阅、折扣、加速模式与工具费。未定价项仅统计用量。</p>
+<p>GPT 的短时和长时写入分别为 30 分钟和 12 小时。Codex 未区分时长时按短时写入估算。仅能确认是单次请求的 Codex 记录适用长上下文费率，其余按基础价。Claude 分别为 5 分钟和 1 小时。未列写入单价的模型按输入价估算写入。</p>
+<p>DeepSeek Flash 累计费用显示谷价至峰价，趋势与环比使用谷价。Free 和 Ultrafast 采用对应系列参考价。混元按 6.68 元人民币折合 1 美元。原有参考价沿用 12 月 8 日费率。</p></details></section>
+<footer>仅本机 · UTC+8</footer></main></body></html>
