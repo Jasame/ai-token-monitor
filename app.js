@@ -84,7 +84,7 @@ function render(snapshot) {
   slideMarks();
 }
 
-/* Sample times already carry the clock of this Mac. */
+/* Sample times already carry the clock of this computer. */
 const sampleTime = stamp => tinyDay(dayNo(stamp.slice(0, 10))) + " " + stamp.slice(11, 19);
 
 function status(message, kind) {
@@ -244,3 +244,19 @@ async function saveSettings(values) {
   if (!response.ok) throw new Error("Settings not saved");
   return response.json();
 }
+
+/* On narrow screens the menu scrolls. Show the current page, and fade the side that hides more. */
+(() => {
+  const links = document.querySelector(".links"), here = links?.querySelector("[aria-current]");
+  if (!links) return;
+  const edges = () => {
+    const rest = links.scrollWidth - links.clientWidth;
+    links.classList.toggle("more-left", links.scrollLeft > 2);
+    links.classList.toggle("more-right", links.scrollLeft < rest - 2);
+  };
+  links.addEventListener("scroll", edges, {passive: true});
+  new ResizeObserver(() => {
+    if (here) links.scrollLeft = here.offsetLeft - links.offsetLeft - (links.clientWidth - here.offsetWidth) / 2;
+    edges();
+  }).observe(links);
+})();

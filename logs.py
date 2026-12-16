@@ -6,12 +6,21 @@ Stored per file: counters, model names, times, message ids and the project folde
 import hashlib
 import json
 import os
+import shutil
 import sqlite3
 import subprocess
 import time
 import zlib
 from collections import Counter
+from contextlib import contextmanager
 from pathlib import Path
+
+from system import QUIET, reach
+
+try:
+    from compression import zstd  # Python 3.14 and later
+except ImportError:
+    zstd = None
 
 PARSER = 1  # Raise this when a parser changes. Files that still exist are then read again.
 DB = Path(os.environ.get('MONITOR_HISTORY') or Path(__file__).with_name('usage-history.sqlite3'))
@@ -20,6 +29,26 @@ TAIL = 4096
 OLDER = '\x1f'  # Separates a path from the time at which its content was replaced.
 pack = lambda value: zlib.compress(json.dumps(value, ensure_ascii=False, separators=(',', ':')).encode(), 1)
 unpack = lambda blob: json.loads(zlib.decompress(blob))
+
+
+class Broken(Exception):
+    """A compressed log ends early or is damaged. What was read before still counts."""
+
+
+@contextmanager
+def unpacked(path):
+    """The lines of a zstd file, through the zstd program or Python's own module."""
+    if shutil.which('zstd') or not zstd:
+        with subprocess.Popen(['zstd', '-dc', '--', reach(path)], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, **QUIET) as proc:
+            yield proc.stdout
+            if proc.wait():
+                raise Broken
+    else:
+        try:
+            with zstd.open(reach(path)) as stream:
+                yield stream
+        except (zstd.ZstdError, EOFError) as error:
+            raise Broken from error
 
 
 class Entry:
@@ -51,12 +80,20 @@ class Store:
     @staticmethod
     def open(path):
         db = sqlite3.connect(path, timeout=15)
+        try:
+            Store.prepare(db)
+        except sqlite3.Error:
+            db.close()  # Windows cannot rename a file that is still open.
+            raise
+        return db
+
+    @staticmethod
+    def prepare(db):
         db.execute("""CREATE TABLE IF NOT EXISTS parsed(path TEXT PRIMARY KEY, kind TEXT NOT NULL, client TEXT NOT NULL, parser INTEGER,
             size INTEGER, mtime INTEGER, inode INTEGER, offset INTEGER, tail TEXT, state TEXT, digest TEXT, skipped TEXT,
             events BLOB NOT NULL, extra BLOB NOT NULL)""")
         db.execute('CREATE INDEX IF NOT EXISTS parsed_kind ON parsed(kind)')
         db.commit()
-        return db
 
     def save(self, path, *values):
         self.db.execute('INSERT OR REPLACE INTO parsed VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)', (path, *values))
@@ -82,14 +119,14 @@ class Store:
 
     @staticmethod
     def signature(path):
-        info = os.stat(path)
+        info = os.stat(reach(path))
         wal = 0
         if path.endswith('.db'):
             try:
-                wal = os.stat(path+'-wal').st_mtime_ns
+                wal = os.stat(reach(path+'-wal')).st_mtime_ns
             except OSError:
                 pass
-        return info.st_size, max(info.st_mtime_ns, wal), info.st_ino
+        return info.st_size, max(info.st_mtime_ns, wal), info.st_ino & (1 << 63)-1  # SQLite holds 63 bits.
 
     def file(self, kind, client, path, needles, parse, fold=None, digest=False, replace=False):
         """Return the entry of a line based log. parse(record, state) gives one event or None."""
@@ -130,16 +167,14 @@ class Store:
                     skipped['records'] += 1
         try:
             if packed:
-                with subprocess.Popen(['zstd', '-dc', '--', path], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL) as proc:
-                    for line in proc.stdout:
+                with unpacked(path) as lines:
+                    for line in lines:
                         if whole:
                             whole.update(line)
                         take(line, state, events, True)
-                    if proc.wait():
-                        skipped['files'] += 1
                 offset = size
             else:
-                with open(path, 'rb') as stream:
+                with open(reach(path), 'rb') as stream:
                     stream.seek(offset)
                     for line in stream:
                         self.read_bytes += len(line)
@@ -152,8 +187,11 @@ class Store:
                         else:
                             # A client may still be writing this line. Use it if it is complete, read it again next time.
                             take(line, dict(state), extra, False)
+        except Broken:
+            skipped['files'] += 1
+            offset = size
         except FileNotFoundError:
-            self.skipped['zstd' if packed and os.path.exists(path) else 'files'] += 1
+            self.skipped['zstd' if packed and os.path.exists(reach(path)) else 'files'] += 1
             return self.entry(path) if path in self.known else None
         except OSError:
             self.skipped['files'] += 1
@@ -191,7 +229,7 @@ class Store:
 
     @staticmethod
     def tail(path, offset):
-        with open(path, 'rb') as stream:
+        with open(reach(path), 'rb') as stream:
             stream.seek(max(0, offset-TAIL))
             return hashlib.sha256(stream.read(min(TAIL, offset))).hexdigest()
 
@@ -205,7 +243,7 @@ class Store:
         """Finished files get a checksum once. It proves later that a compressed copy has the same content."""
         digest = hashlib.sha256()
         try:
-            with open(path, 'rb') as stream:
+            with open(reach(path), 'rb') as stream:
                 for block in iter(lambda: stream.read(1 << 20), b''):
                     digest.update(block)
         except OSError:

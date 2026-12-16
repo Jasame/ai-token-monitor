@@ -1,6 +1,6 @@
 "use strict";
 /* Every page works on the same facts (hour, model, project, tool) and the same time range.
-   Days are whole numbers counted from 1970 and follow the clock of this Mac. */
+   Days are whole numbers counted from 1970 and follow the clock of this computer. */
 const DAY = 86400000;
 const dayNo = text => Math.round(Date.parse(text + "T00:00:00Z") / DAY);
 const dayText = n => new Date(n * DAY).toISOString().slice(0, 10);

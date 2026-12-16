@@ -1,16 +1,10 @@
 from pathlib import Path
-import functools,json,re,collections,sqlite3,datetime,zoneinfo,os
+import functools,json,re,collections,sqlite3,datetime,os
 from contextlib import closing
 from names import display
 from logs import Store,parser,BAD
-h=Path.home()
-def local_zone():
-    """The zone of this Mac. Days and hours follow its clock."""
-    for name in (os.environ.get('MONITOR_TZ'),os.path.realpath('/etc/localtime').partition('zoneinfo/')[2]):
-        try:
-            if name:return zoneinfo.ZoneInfo(name)
-        except (ValueError,OSError,zoneinfo.ZoneInfoNotFoundError):pass
-    return datetime.timezone(datetime.datetime.now().astimezone().utcoffset())
+from system import HOME as h,WINDOWS,app_folders,folder,local_zone,utf8,walk
+utf8()
 tz=local_zone()
 store=Store()
 scope=[]
@@ -24,7 +18,7 @@ def num(value):
         return 0
     return int(value)
 def short(p):
-    try:return str(p.relative_to(h))
+    try:return p.relative_to(h).as_posix()
     except ValueError:return str(p)
 def distinct(roots):
     """Keep existing folders once, even when one is a link to another."""
@@ -36,25 +30,28 @@ def distinct(roots):
     return kept
 def tree(root,*suffixes):
     """List files below root. Folders removed during the scan are ignored."""
-    for folder,dirs,names in os.walk(root,onerror=lambda error:None):
+    for place,dirs,names in walk(root):
         dirs.sort()
         for name in sorted(names):
-            if name.endswith(suffixes):yield Path(folder,name)
+            if name.endswith(suffixes):yield Path(place,name)
 @functools.lru_cache(maxsize=None)
 def project_of(cwd):
     """The folder a session started in. Worktrees belong to their repository."""
-    if not isinstance(cwd,str) or not cwd.startswith('/'):return None
+    if not isinstance(cwd,str):return None
+    if re.match(r'[A-Za-z]:[\\/]|\\\\',cwd):cwd=cwd[0].upper()+cwd[1:].replace('\\','/')
+    elif not cwd.startswith('/'):return None
     cwd=re.sub(r'/\.claude/worktrees/[^/]+.*','',cwd.rstrip('/') or '/')
     match=re.fullmatch(r'.*/\.codex/worktrees/[^/]+/([^/]+).*',cwd)
     if match:return '~/.codex/worktrees/'+match[1]
-    home=str(h)
+    home=h.as_posix()
+    same=str.casefold if WINDOWS else str
     # A subfolder of a repository counts as the repository, as long as it still exists.
-    for folder in (cwd,*map(str,Path(cwd).parents)):
-        if folder in (home,'/'):break
-        if os.path.exists(folder+'/.git'):
-            cwd=folder
+    for place in (cwd,*(p.as_posix() for p in Path(cwd).parents)):
+        if same(place)==same(home) or place in ('.',Path(place).anchor.replace('\\','/')):break
+        if os.path.exists(place+'/.git'):
+            cwd=place
             break
-    return '~'+cwd[len(home):] if cwd==home or cwd.startswith(home+'/') else cwd
+    return '~'+cwd[len(home):] if same(cwd+'/').startswith(same(home+'/')) else cwd
 def env_paths(name):
     return [Path(v.strip()).expanduser() for v in os.environ.get(name,'').split(',') if v.strip()]
 def t3_homes():
@@ -172,13 +169,13 @@ def haiku_tier(model,prompt):
 claude_homes=[*env_paths('CLAUDE_CONFIG_DIR'),h/'.claude',h/'.config/claude',*sorted(h.glob('.claude[-_.]*')),*t3_homes()]
 claude_roots=[('Claude Code',root) for root in distinct(home/'projects' for home in claude_homes)]
 # Claude Desktop keeps a config folder inside each local session.
-desktop=[h/'Library/Application Support'/folder/'local-agent-mode-sessions' for folder in ('Claude-3p','Claude')]
+desktop=[place/'local-agent-mode-sessions' for name in ('Claude-3p','Claude') for n,place in enumerate(app_folders(name)) if not n or place.is_dir()]
 for root in desktop:
     label='Claude Desktop 3p' if root.parent.name=='Claude-3p' else 'Claude Desktop'
-    for folder,dirs,_ in os.walk(root,onerror=lambda error:None):
+    for place,dirs,_ in walk(root):
         dirs[:]=sorted(d for d in dirs if d not in ('node_modules','.git','skills-plugin'))
-        if os.path.basename(folder)=='.claude':
-            if 'projects' in dirs:claude_roots.append((label,Path(folder,'projects')))
+        if os.path.basename(place)=='.claude':
+            if 'projects' in dirs:claude_roots.append((label,Path(place,'projects')))
             dirs[:]=[]
 @parser()
 def claude_line(d,state):
@@ -398,7 +395,7 @@ def opencode_rows(p,skipped):
         used=[k[1] for k in seen_session if isinstance(k,tuple)]
         found.append(['session adjustment',name if used==[name] else None,*diff,None])
     return found
-oc_path=h/'.local/share/opencode/opencode.db'
+oc_path=folder('XDG_DATA_HOME','.local/share')/'opencode/opencode.db'
 for e in tables('opencode','OpenCode',[oc_path] if oc_path.is_file() else [],opencode_rows):
     for what,m,inp,rd,wr,out,ts in e.events:
         add('OpenCode '+what,m,inp,rd,wr,0,out,stamp=ts if isinstance(ts,(str,int,float)) else None,path=e.path,signed=what!='message',live=e.live)
@@ -497,5 +494,5 @@ payload['via'] = dict(via)
 payload['kept'] = dict(kept)
 payload['detected'] = {name:any(p.exists() for p in paths) for name,paths in {
     'T3 Code':[h/'.t3'],
-    'Kiro':[h/'.kiro',h/'Library/Application Support/Kiro']}.items()}
+    'Kiro':[h/'.kiro',*app_folders('Kiro')]}.items()}
 print(json.dumps(payload, ensure_ascii=False))

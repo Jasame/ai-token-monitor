@@ -389,31 +389,107 @@ const homeStage = (() => {
   let drag = null;
   const dayAt = e => range.from + Math.floor(place(e)[0] * days());
   hit.addEventListener("pointerdown", e => {
-    if (!snap || e.button) return;
+    if (!snap || e.button || e.pointerType === "touch") return;
     drag = {x: e.clientX, d: dayAt(e), on: false, id: e.pointerId};
     point(locate(e));
   });
   hit.addEventListener("pointermove", e => {
-    if (!snap) return;
+    if (!snap || e.pointerType === "touch") return;
     if (drag && !drag.on && days() > 1 && Math.abs(e.clientX - drag.x) > 6) { drag.on = true; hit.setPointerCapture(drag.id); point(-1); pick.hidden = false; }
     if (!drag?.on) { point(locate(e)); return; }
-    const d = dayAt(e), a = Math.min(d, drag.d), b = Math.max(d, drag.d);
+    select(dayAt(e));
+  });
+  function select(d) {
+    const a = Math.min(d, drag.d), b = Math.max(d, drag.d);
     drag.range = [a, b];
     pick.style.left = (a - range.from) / days() * 100 + "%"; pick.style.width = (b - a + 1) / days() * 100 + "%";
     pick.textContent = a === b ? longDay(a) : longDay(a) + " – " + longDay(b);
-  });
+  }
+  const open = i => { const b = bins[i]; zoom(Math.floor(b.s / 24), Math.ceil(b.e / 24) - 1); };
   const drop = (e, done) => {
     const was = drag; drag = null; pick.hidden = true;
     if (!was || !done) return;
     if (was.on) { if (was.range) zoom(...was.range); return; }
     const i = locate(e);
-    if (days() > 1 && i >= 0 && e.pointerType !== "touch") { const b = bins[i]; zoom(Math.floor(b.s / 24), Math.ceil(b.e / 24) - 1); }
+    if (days() > 1 && i >= 0) open(i);
   };
-  hit.addEventListener("pointerup", e => drop(e, true));
-  hit.addEventListener("pointercancel", e => drop(e, false));
-  hit.addEventListener("pointerleave", () => { if (!drag?.on) point(-1); });
+  hit.addEventListener("pointerup", e => { if (e.pointerType !== "touch") drop(e, true); });
+  hit.addEventListener("pointercancel", e => { if (e.pointerType !== "touch") drop(e, false); });
+  hit.addEventListener("pointerleave", e => { if (e.pointerType !== "touch" && !drag?.on) point(-1); });
   hit.addEventListener("blur", () => point(-1));
-  /* Two fingers sideways move through time, pinching zooms around the pointer. */
+  /* Zoom to a number of days. The day at fraction f of the width stays where it is. */
+  function resize(size, f) {
+    const a = Math.round(range.from + f * (days() - size));
+    zoom(a, a + size - 1, {live: true});
+  }
+  /* Move by a distance in pixels, in whole days. Returns the part that is left over. */
+  function pan(px) {
+    const unitPx = Math.max(8, Math.min(90, W / days())), n = Math.trunc(px / unitPx);
+    if (!n) return px;
+    const by = Math.max(start() - range.from, Math.min(snap.today - range.to, n));
+    if (by) zoom(range.from + by, range.to + by, {live: true});
+    return px - n * unitPx;
+  }
+
+  /* Fingers: tap reads a bar and a second tap opens its day, sliding moves through time, two fingers zoom,
+     holding and then sliding selects days. Up and down still scrolls the page. */
+  const fingers = new Map();
+  let touch = null;
+  const spread = () => { const [a, b] = [...fingers.values()]; return [Math.max(24, Math.abs(a.clientX - b.clientX)), {clientX: (a.clientX + b.clientX) / 2, clientY: a.clientY}]; };
+  const letGo = () => { clearTimeout(touch?.timer); if (touch?.mode === "select") { drag = null; pick.hidden = true; } };
+  hit.addEventListener("pointerdown", e => {
+    if (!snap || e.pointerType !== "touch") return;
+    fingers.set(e.pointerId, e);
+    if (fingers.size === 1) {
+      touch = {x: e.clientX, y: e.clientY, left: 0, mode: "", was: at};
+      if (days() > 1) touch.timer = setTimeout(() => { touch.mode = "select"; point(-1); drag = {d: dayAt(e), on: true}; pick.hidden = false; select(drag.d); }, 380);
+    } else if (fingers.size === 2) {
+      letGo(); point(-1);
+      const [gap, mid] = spread();
+      touch = {mode: "pinch", gap, size: days(), f: place(mid)[0]};
+    }
+  });
+  hit.addEventListener("pointermove", e => {
+    if (!touch || !fingers.has(e.pointerId)) return;
+    fingers.set(e.pointerId, e);
+    if (touch.mode === "pinch") {
+      if (fingers.size < 2) return;
+      const size = Math.max(1, Math.round(touch.size * touch.gap / spread()[0]));
+      if (size !== days()) resize(size, touch.f);
+      return;
+    }
+    if (touch.mode === "select") { select(dayAt(e)); return; }
+    if (!touch.mode && Math.abs(e.clientX - touch.x) > 8) { touch.mode = "slide"; clearTimeout(touch.timer); point(-1); }
+    if (touch.mode === "slide") { touch.left = pan(touch.left + touch.x - e.clientX); touch.x = e.clientX; }
+  });
+  for (const type of ["pointerup", "pointercancel"]) hit.addEventListener(type, e => {
+    if (!fingers.delete(e.pointerId) || !touch) return;
+    const {mode, was} = touch, chosen = mode === "select" && drag?.range;
+    letGo();
+    if (type === "pointerup" && chosen) zoom(...chosen);
+    else if (type === "pointerup" && !mode) {
+      const i = locate(e);
+      if (i >= 0 && i === was && days() > 1) open(i); else point(i);
+    }
+    touch = fingers.size ? {mode: "done"} : null;
+  });
+  /* While selecting, the page must not scroll away. */
+  hit.addEventListener("touchmove", e => { if (touch?.mode === "select" && e.cancelable) e.preventDefault(); }, {passive: false});
+  hit.addEventListener("contextmenu", e => { if (touch) e.preventDefault(); });
+  document.addEventListener("pointerdown", e => { if (e.pointerType === "touch" && !plot.contains(e.target)) point(-1); });
+
+  /* Safari on a Mac reports pinching on the trackpad with events of its own. */
+  let pinch = null;
+  hit.addEventListener("gesturestart", e => { e.preventDefault(); if (snap && !fingers.size) pinch = {size: days(), f: place(e)[0]}; });
+  hit.addEventListener("gesturechange", e => {
+    e.preventDefault();
+    if (!pinch || fingers.size) return;
+    const size = Math.max(1, Math.round(pinch.size / Math.max(.02, e.scale)));
+    if (size !== days()) resize(size, pinch.f);
+  });
+  hit.addEventListener("gestureend", e => { e.preventDefault(); pinch = null; });
+
+  /* Two fingers sideways on a trackpad move through time, pinching zooms around the pointer. */
   let slide = 0, stretch = 0;
   hit.addEventListener("wheel", e => {
     if (!snap) return;
@@ -423,16 +499,10 @@ const homeStage = (() => {
       const n = days(), size = Math.max(1, Math.round(n * Math.exp(stretch)));
       if (size === n) return;
       stretch = 0;
-      const f = place(e)[0], a = Math.round(range.from + f * (n - size));
-      zoom(a, a + size - 1, {live: true});
+      resize(size, place(e)[0]);
     } else if (Math.abs(e.deltaX) > Math.abs(e.deltaY)) {
       e.preventDefault();
-      slide += e.deltaX;
-      const unitPx = Math.max(8, Math.min(90, W / days())), n = Math.trunc(slide / unitPx);
-      if (!n) return;
-      slide -= n * unitPx;
-      const by = Math.max(start() - range.from, Math.min(snap.today - range.to, n));
-      if (by) zoom(range.from + by, range.to + by, {live: true});
+      slide = pan(slide + e.deltaX);
     }
   }, {passive: false});
   hit.addEventListener("keydown", e => {

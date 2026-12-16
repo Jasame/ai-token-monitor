@@ -13,6 +13,7 @@ from urllib.parse import parse_qs, urlsplit
 
 import audit
 import glance
+from system import QUIET, WINDOWS
 
 ROOT = Path(__file__).resolve().parent
 KINDS = {".html": "text/html", ".js": "text/javascript", ".css": "text/css"}
@@ -27,8 +28,8 @@ settings = glance.load()
 
 
 def sample():
-    raw = subprocess.run([sys.executable, "-B", "collect.py"], cwd=ROOT, check=True, stdout=subprocess.PIPE, timeout=900).stdout
-    output = subprocess.run([sys.executable, "-B", "estimate.py"], cwd=ROOT, input=raw, check=True, stdout=subprocess.PIPE, timeout=120).stdout
+    raw = subprocess.run([sys.executable, "-B", "collect.py"], cwd=ROOT, check=True, stdout=subprocess.PIPE, timeout=900, **QUIET).stdout
+    output = subprocess.run([sys.executable, "-B", "estimate.py"], cwd=ROOT, input=raw, check=True, stdout=subprocess.PIPE, timeout=120, **QUIET).stdout
     result = json.loads(output)
     if sum(c["read"]+c["other"] for c in result["clients"].values()) != result["total"] or result["read"] + result["other"] != result["total"]:
         raise ValueError("Unexpected snapshot")
@@ -90,6 +91,11 @@ def menubar(port):
             failures = 0
 
 
+class Server(ThreadingHTTPServer):
+    # On Windows this option would let a second copy share the port.
+    allow_reuse_address = not WINDOWS
+
+
 class Handler(BaseHTTPRequestHandler):
     def local(self):
         """Only pages of this server may talk to it. This stops other web sites and DNS tricks."""
@@ -122,7 +128,7 @@ class Handler(BaseHTTPRequestHandler):
                 body = json.dumps(info, ensure_ascii=False).encode()[:-1] + b',"snapshot":' + body + b"}"
             elif url.path == "/api/glance":
                 with lock:
-                    body = json.dumps({**state, "settings": self.public(), "lang": glance.language(settings),
+                    body = json.dumps({**state, "app": "AI Token Monitor", "pid": os.getpid(), "settings": self.public(), "lang": glance.language(settings),
                                        "day": glance.summary(last["report"], settings) if last["report"] else None}, ensure_ascii=False).encode()
             elif url.path in FILES:
                 path = ROOT / FILES[url.path]
@@ -184,8 +190,11 @@ def main():
     args = parser.parse_args()
     if args.interval < 15:
         parser.error("--interval: 15 or more")
+    if sys.stderr is None:
+        # Started without a console on Windows. Keep the messages in a file, as launchd does on a Mac.
+        sys.stdout = sys.stderr = open(ROOT / "service.err.log", "a", encoding="utf-8", buffering=1)
     audit.initialize()
-    with ThreadingHTTPServer(("127.0.0.1", args.port), Handler) as server:
+    with Server(("127.0.0.1", args.port), Handler) as server:
         Thread(target=collect, args=(args.interval,), daemon=True).start()
         if not args.no_menubar:
             Thread(target=menubar, args=(server.server_port,), daemon=True).start()

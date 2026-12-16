@@ -13,13 +13,4 @@ fi
 if ! command -v zstd >/dev/null && command -v brew >/dev/null; then
   brew install zstd
 fi
-python3 -B install.py
-for attempt in {1..30}; do
-  if curl --noproxy '*' --silent --fail http://127.0.0.1:8765/ >/dev/null; then
-    open http://127.0.0.1:8765/
-    exit 0
-  fi
-  sleep 1
-done
-print "服务尚未响应，请检查用户 LaunchAgent 和本机服务错误日志。"
-exit 1
+exec python3 -B install.py --open

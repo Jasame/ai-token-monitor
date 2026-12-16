@@ -25,6 +25,9 @@ from names import display  # noqa: E402
 NOW = datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(hours=2)
 STAMP = NOW.isoformat(timespec='milliseconds').replace('+00:00', 'Z')
 
+# Where desktop apps keep their data.
+APPS = {'darwin': 'Library/Application Support', 'win32': 'AppData/Roaming'}.get(sys.platform, '.config')
+
 
 def claude(message, model='claude-opus-5-5', counts=(10, 100, 5, 20), **extra):
     usage = dict(zip(('input_tokens', 'cache_read_input_tokens', 'cache_creation_input_tokens', 'output_tokens'), counts))
@@ -48,7 +51,9 @@ class Case(unittest.TestCase):
         self.home = Path(folder.name).resolve()/'home'
         self.home.mkdir()
         self.env = {k: v for k, v in os.environ.items() if k not in ('CLAUDE_CONFIG_DIR', 'CODEX_HOME', 'T3CODE_HOME')}
-        self.env['HOME'] = str(self.home)
+        for name in ('XDG_CONFIG_HOME', 'XDG_DATA_HOME', 'TZ'):
+            self.env.pop(name, None)
+        self.env.update(HOME=str(self.home), USERPROFILE=str(self.home), APPDATA=str(self.home/'AppData/Roaming'), LOCALAPPDATA=str(self.home/'AppData/Local'))
         self.env['MONITOR_HISTORY'] = str(self.home.parent/'history.sqlite3')
 
     def write(self, path, *records):
@@ -187,7 +192,7 @@ class ClaudeLocations(Case):
         self.assertTrue(result['detected']['T3 Code'])
 
     def test_desktop_sessions_and_ledger_are_not_counted_twice(self):
-        base = 'Library/Application Support/Claude/local-agent-mode-sessions/a/b/'
+        base = APPS+'/Claude/local-agent-mode-sessions/a/b/'
         self.write(base+'local_1/.claude/projects/-sessions-x/s.jsonl', claude('a'))
         use = dict(inputTokens=10, cacheReadTokens=100, cacheWriteTokens=5, outputTokens=20)
         ts = int(NOW.timestamp()*1000)
@@ -295,6 +300,47 @@ class Projects(Case):
         self.assertEqual(found, {'~/code/app': 3*135, '': 135})
 
 
+class Systems(Case):
+    """Differences between macOS, Windows and Linux that can be checked anywhere."""
+    def test_system_clock_knows_daylight_saving_time(self):
+        code = ('import datetime as d, system; z = system.SystemZone(); u = d.timezone.utc\n'
+                'for m in (1, 7): t = d.datetime(2026, m, 5, 23, 30, tzinfo=u).astimezone(z); print(t.isoformat(), t == d.datetime(2026, m, 5, 23, 30, tzinfo=u))')
+        if os.name == 'nt':
+            self.skipTest('TZ is not used on Windows')
+        done = subprocess.run([sys.executable, '-B', '-c', code], cwd=ROOT, env={**self.env, 'TZ': 'America/New_York'}, capture_output=True, text=True)
+        self.assertEqual(done.stdout.splitlines(), ['2026-01-05T18:30:00-05:00 True', '2026-07-05T19:30:00-04:00 True'], done.stderr)
+
+    def test_hours_follow_the_clock_of_the_computer(self):
+        self.write('.claude/projects/p/a.jsonl', claude('a'))
+        found = {zone: next(iter(self.report(MONITOR_TZ=zone)['series'])) for zone in (('UTC', 'Asia/Tokyo') if os.name != 'nt' else ())}
+        local = next(iter(self.report()['series']))
+        self.assertEqual(local, NOW.astimezone().isoformat()[:13])
+        for zone, hour in found.items():
+            moment = NOW+datetime.timedelta(hours=9 if zone == 'Asia/Tokyo' else 0)
+            self.assertEqual(hour, moment.isoformat()[:13])
+
+    def test_windows_folders_in_logs_are_understood(self):
+        self.write('.claude/projects/p/a.jsonl', claude('a', cwd='d:\\work\\app\\'))
+        self.write('.claude/projects/p/b.jsonl', claude('b', cwd='D:\\work\\app\\.claude\\worktrees\\x\\web'))
+        self.write('.claude/projects/p/c.jsonl', claude('c', cwd='relative/folder'))
+        self.assertEqual(sorted(self.report()['cube']['projects']), ['', 'D:/work/app'])
+
+    def test_desktop_sessions_are_found_in_the_app_folder(self):
+        code = 'import system; print(*[p.as_posix() for p in system.app_folders("Claude")], sep="\\n")'
+        (self.home/'AppData/Local/Packages/Claude_abc/LocalCache/Roaming/Claude').mkdir(parents=True)
+        found = subprocess.run([sys.executable, '-B', '-c', code], cwd=ROOT, env=self.env, capture_output=True, text=True).stdout.split('\n')[:-1]
+        self.assertEqual(len(found), 2 if os.name == 'nt' else 1)
+        for n, folder in enumerate(found):
+            place = Path(folder)/'local-agent-mode-sessions'/('s'*60)/('t'*60)/'.claude/projects'/('p'*60)/f'{n}.jsonl'
+            long = '\\\\?\\' if os.name == 'nt' else ''
+            os.makedirs(long+str(place.parent))
+            with open(long+str(place), 'w') as stream:
+                stream.write(json.dumps(claude(f'm{n}'))+'\n')
+        result = self.report()
+        self.assertEqual(result['total'], 135*len(found))
+        self.assertEqual(list(result['clients']), ['Claude Desktop'])
+
+
 class Prices(Case):
     def test_usage_is_priced_with_the_rate_of_its_day(self):
         use = dict(input=10**6, read=0, write5=0, write60=0, output=0, adjustment=0, total=10**6)
@@ -360,7 +406,10 @@ class EndToEnd(Case):
                 with urllib.request.urlopen(url+'/api/snapshot?have='+urllib.parse.quote(state['stamp'])) as answer:
                     self.assertIsNone(json.load(answer)['snapshot'])
                 with urllib.request.urlopen(url+'/api/glance') as answer:
-                    self.assertEqual(json.load(answer)['day']['tokens'], sum(sum(p[:2]) for h, p in state['snapshot']['series'].items() if h[:10] == state['stamp'][:10]))
+                    glance = json.load(answer)
+                    # The installer stops a running copy only when it names itself.
+                    self.assertEqual((glance['app'], glance['pid']), ('AI Token Monitor', server.pid))
+                    self.assertEqual(glance['day']['tokens'], sum(sum(p[:2]) for h, p in state['snapshot']['series'].items() if h[:10] == state['stamp'][:10]))
                 self.check_settings(url)
                 for page in ('/', '/models', '/projects', '/sources', '/pricing', '/trends', '/activity', '/audit'):
                     with urllib.request.urlopen(url+page) as answer:
@@ -382,7 +431,7 @@ class EndToEnd(Case):
         self.assertEqual(post({'monthly': 60}, Origin='http://example.com'), 403)
         self.assertEqual(post({'monthly': 60}, **{'Content-Type': 'text/plain'}), 400)
         self.assertEqual(post({'unknown': 1}), 400)
-        self.assertEqual(json.loads((self.home/'app/settings.json').read_text())['monthly'], 50)
+        self.assertEqual(json.loads((self.home/'app/settings.json').read_text(encoding='utf-8'))['monthly'], 50)
 
 
 @unittest.skipUnless(sys.platform == 'darwin', 'macOS installer')
@@ -415,8 +464,8 @@ class Installer(Case):
         done = self.run_install(CLAUDE_CONFIG_DIR='/custom')
         self.assertEqual(done.returncode, 0, done.stderr)
         self.assertEqual((self.app/'server.py').read_bytes(), (ROOT/'server.py').read_bytes())
-        self.assertEqual((self.app/'sampling-history.sqlite3').read_text(), 'history')
-        self.assertEqual(next(self.app.glob('previous-*/server.py')).read_text(), 'old')
+        self.assertEqual((self.app/'sampling-history.sqlite3').read_text(encoding='utf-8'), 'history')
+        self.assertEqual(next(self.app.glob('previous-*/server.py')).read_text(encoding='utf-8'), 'old')
         self.assertEqual(plistlib.loads(self.plist.read_bytes())['EnvironmentVariables'], {'PATH': '/kept', 'CLAUDE_CONFIG_DIR': '/custom'})
 
     def test_failed_upgrade_restores_the_old_version(self):
@@ -424,7 +473,7 @@ class Installer(Case):
         before = self.plist.read_bytes()
         (self.home/'fail').write_text('names.py')
         self.assertNotEqual(self.run_install().returncode, 0)
-        self.assertEqual((self.app/'server.py').read_text(), 'old')
+        self.assertEqual((self.app/'server.py').read_text(encoding='utf-8'), 'old')
         self.assertFalse((self.app/'names.py').exists())
         self.assertEqual(self.plist.read_bytes(), before)
 
@@ -432,19 +481,19 @@ class Installer(Case):
         self.old_version()
         self.plist.write_bytes(plistlib.dumps(dict(Label='local.ai-token-monitor', ProgramArguments=['/other'])))
         self.assertNotEqual(self.run_install().returncode, 0)
-        self.assertEqual((self.app/'server.py').read_text(), 'old')
+        self.assertEqual((self.app/'server.py').read_text(encoding='utf-8'), 'old')
 
 
 class Pages(unittest.TestCase):
     def test_every_served_file_is_installed_and_every_link_is_served(self):
         import re
         root = Path(__file__).resolve().parent.parent
-        server = (root/'server.py').read_text()
-        listed = re.search(r'files = """(.*?)"""', (root/'install.py').read_text(), re.S).group(1).split()
+        server = (root/'server.py').read_text(encoding='utf-8')
+        listed = re.search(r'files = """(.*?)"""', (root/'install.py').read_text(encoding='utf-8'), re.S).group(1).split()
         served = {p.name for p in root.iterdir() if p.suffix in ('.html', '.js', '.css')}
         self.assertEqual(served, {n for n in listed if not n.endswith(('.py', '.swift'))})
         for page in root.glob('*.html'):
-            for link in re.findall(r'(?:src|href)="(/[^"?]*)"', page.read_text()):
+            for link in re.findall(r'(?:src|href)="(/[^"?]*)"', page.read_text(encoding='utf-8')):
                 self.assertIn('"'+link+'"', server, page.name)
 
 
@@ -452,7 +501,7 @@ class Pages(unittest.TestCase):
         import re
         from html.parser import HTMLParser
         chinese = re.compile('[\u4e00-\u9fff]')
-        known = set(re.findall(r'"((?:[^"\\\\]|\\\\.)*)": "', (ROOT/'i18n.js').read_text()))
+        known = set(re.findall(r'"((?:[^"\\\\]|\\\\.)*)": "', (ROOT/'i18n.js').read_text(encoding='utf-8')))
         needed = set()
 
         class Reader(HTMLParser):
@@ -462,12 +511,12 @@ class Pages(unittest.TestCase):
             def handle_data(self, data):
                 needed.add(data.strip())
         for page in ROOT.glob('*.html'):
-            Reader().feed(page.read_text())
+            Reader().feed(page.read_text(encoding='utf-8'))
         for script in ROOT.glob('*.js'):
             if script.name != 'i18n.js':
-                needed.update(re.findall(r'"([^"\n]*)"', script.read_text()))
+                needed.update(re.findall(r'"([^"\n]*)"', script.read_text(encoding='utf-8')))
         for name in ('estimate.py', 'audit.py'):
-            needed.update(re.findall(r"'([^'\n]*)'", (ROOT/name).read_text()))
+            needed.update(re.findall(r"'([^'\n]*)'", (ROOT/name).read_text(encoding='utf-8')))
         missing = {text for text in needed if chinese.search(text)}-known-{' 亿', ' 万', '中', '请选择先后两次不同采样', '找不到所选采样'}
         self.assertEqual(missing, set())
 

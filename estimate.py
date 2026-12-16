@@ -2,10 +2,12 @@ from pathlib import Path
 from collections import Counter
 from decimal import Decimal
 import json, sys
+from system import utf8
 
+utf8()
 source=json.load(sys.stdin)
 fx=Decimal('6.68')
-VERSION='1.3.0'
+VERSION='1.4.0'
 def rates(inp,read,output,write5=None,write60=None):
     inp,read,output=map(lambda n:Decimal(str(n)),(inp,read,output))
     return dict(input=inp,read=read,output=output,write5=Decimal(str(write5)) if write5 is not None else inp,

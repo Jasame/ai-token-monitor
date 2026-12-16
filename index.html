@@ -31,7 +31,7 @@
 <div id="only" class="only" hidden></div></div>
 <div class="plot"><canvas id="plot" aria-hidden="true"></canvas><div id="hours" aria-hidden="true" hidden><span>00</span><span>06</span><span>12</span><span>18</span></div><div id="hit" tabindex="0" role="slider" aria-label="逐段查看，左右键移动，回车展开" aria-valuemin="0" aria-valuemax="23" aria-valuenow="0"></div><div id="pick" aria-hidden="true" hidden></div><div id="tip" aria-hidden="true"></div></div>
 <div id="axis"></div>
-<div class="keys"><span><i class="c"></i>缓存读取</span><span><i class="r"></i>其余</span><span id="ghost-key"><i class="g"></i><b>昨天</b></span><span class="hint">在图上拖动选一段，双指左右滑动看前后，捏合缩放</span></div>
+<div class="keys"><span><i class="c"></i>缓存读取</span><span><i class="r"></i>其余</span><span id="ghost-key"><i class="g"></i><b>昨天</b></span><span class="hint mouse">在图上拖动选一段，双指左右滑动看前后，捏合缩放</span><span class="hint finger">左右滑动看前后，双指缩放，长按再拖动选一段</span></div>
 <div class="map"><canvas id="map" aria-hidden="true"></canvas><div id="brush"><button type="button" role="slider" data-side="from" aria-label="开始日期"></button><button type="button" role="slider" data-side="to" aria-label="结束日期"></button></div></div>
 <p class="map-ends"><span id="map-from"></span><span>今天</span></p>
 </section>
@@ -60,7 +60,7 @@
 <p class="quiet">按 API 价格估算，不是订阅账单。DeepSeek 按谷价。</p><p id="budget-error" class="warn" role="alert"></p>
 <div class="dialog-foot"><button type="button" id="budget-cancel">取消</button><button type="submit" class="primary">保存</button></div>
 </form></dialog>
-<footer>数据只在这台 Mac 上。费用是按 API 价格折算的估值，不是账单。</footer>
+<footer>数据只在这台电脑上。费用是按 API 价格折算的估值，不是账单。</footer>
 </main>
 </body>
 </html>

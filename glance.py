@@ -1,11 +1,11 @@
 """Settings, budgets, alerts and the short summary shown in the menu bar."""
 import json
 import os
-import subprocess
-import sys
 from calendar import monthrange
 from datetime import date, datetime, timedelta
 from pathlib import Path
+
+import system
 
 FILE = Path(__file__).with_name('settings.json')
 DEFAULTS = {'daily': 0, 'monthly': 0, 'notify': True, 'menubar': True, 'show': 'tokens', 'lang': ''}
@@ -104,16 +104,10 @@ def alerts(report, settings):
 def language(settings):
     if settings['lang']:
         return settings['lang']
-    try:
-        first = subprocess.run(['defaults', 'read', '-g', 'AppleLanguages'], capture_output=True, text=True, timeout=5).stdout
-        return 'zh' if '"zh' in first.split(',')[0] else 'en'
-    except (OSError, subprocess.SubprocessError):
-        return 'zh'
+    return system.language()
 
 
 def notify(found, settings):
-    if sys.platform != 'darwin':
-        return
     chinese = language(settings) == 'zh'
     for name, level, spent, limit in found:
         if chinese:
@@ -122,8 +116,4 @@ def notify(found, settings):
         else:
             title = ('Today' if name == 'daily' else 'This month')+(' is over budget' if level >= 100 else f' has used {spent/limit:.0%} of the budget')
             text = f'Estimated ${spent:,.2f} of ${limit:,.2f}'
-        script = 'on run argv\ndisplay notification (item 2 of argv) with title "AI Token Monitor" subtitle (item 1 of argv)\nend run'
-        try:
-            subprocess.run(['osascript', '-e', script, title, text], timeout=15, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-        except (OSError, subprocess.SubprocessError):
-            pass
+        system.notify(title, text)

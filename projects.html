@@ -21,12 +21,12 @@
 <section class="panel details"><div class="section-head"><div><h2>按项目汇总</h2><p class="quiet" id="project-count"></p></div>
 <div class="controls"><label>搜索项目<input id="project-search" type="search" placeholder="名称或路径"></label>
 <label>排序<select id="project-sort"><option value="total">总用量</option><option value="usd">费用</option><option value="last">最近使用</option><option value="days">使用天数</option></select></label></div></div>
-<div class="table-scroll" role="region" aria-label="项目用量和费用表" tabindex="0"><table>
+<div class="table-scroll" role="region" aria-label="项目用量和费用表" tabindex="0"><table class="by-project">
 <thead><tr><th scope="col">项目</th><th scope="col">走势</th><th scope="col">用量</th><th scope="col">费用</th><th scope="col">占比</th><th scope="col">天数</th><th scope="col">最近使用</th></tr></thead>
 <tbody id="project-rows"><tr><td colspan="7">等待首次采样</td></tr></tbody></table></div>
 <button type="button" id="project-more" class="text-button note" hidden></button>
-<p class="quiet note">项目按会话开始时所在的文件夹区分，仓库里的子文件夹和工作树并入仓库。目前 Claude Code、Codex 和 Qoder CN 的日志写有文件夹，其他工具计入「未知项目」。文件夹名称只留在这台 Mac 上。</p></section>
-<footer>数据只在这台 Mac 上。费用是按 API 价格折算的估值，不是账单。</footer>
+<p class="quiet note">项目按会话开始时所在的文件夹区分，仓库里的子文件夹和工作树并入仓库。目前 Claude Code、Codex 和 Qoder CN 的日志写有文件夹，其他工具计入「未知项目」。文件夹名称只留在这台电脑上。</p></section>
+<footer>数据只在这台电脑上。费用是按 API 价格折算的估值，不是账单。</footer>
 </main>
 </body>
 </html>

@@ -1,39 +1,49 @@
 # AI Token Monitor
 
-macOS 本机 AI 用量与费用监测。打开就能看到今天用了多少、比昨天此刻多还是少、用在哪些模型。
+本机 AI 用量与费用监测，支持 macOS、Windows 和 Linux。打开就能看到今天用了多少、比昨天此刻多还是少、用在哪些模型。
 
-首页是一条可以自由缩放的时间线。点「今天、7 天、30 天、全部」，或者在日历里选任意起止日期，也可以直接在图上拖动选一段、双指左右滑动、捏合缩放，下方的全历史滑块随时可拖。每段时间都能看用在哪些模型、哪些项目、哪些工具，点一下就只看它，用量和费用随时切换。
+首页是一条可以自由缩放的时间线。点「今天、7 天、30 天、全部」，或者在日历里选任意起止日期，也可以直接在图上拖动选一段、双指左右滑动、捏合缩放，触屏也可以用手指操作，下方的全历史滑块随时可拖。每段时间都能看用在哪些模型、哪些项目、哪些工具，点一下就只看它，用量和费用随时切换。
 
-另有趋势对比、一年活动日历、模型明细、项目明细、数据来源、模型价格和采样核对，各页共用同一个时间范围。菜单栏显示今天的用量，可以设每天和每月预算，用到 80% 和 100% 时发系统通知，并估算月底会花多少。界面有中文和英文，支持深浅色、键盘操作和系统的「减少动态效果」设置。
+另有趋势对比、一年活动日历、模型明细、项目明细、数据来源、模型价格和采样核对，各页共用同一个时间范围。可以设每天和每月预算，用到 80% 和 100% 时发系统通知，并估算月底会花多少。Mac 的菜单栏还会显示今天的用量。界面有中文和英文，支持深浅色、键盘操作和系统的「减少动态效果」设置。
 
-## 双击安装
+## 安装
 
-从 GitHub 下载并解压项目，在 Finder 中双击 Install.command。脚本将检查依赖、安装用户级登录项并打开 http://127.0.0.1:8765/ 。首次采样需要一些时间。
+从 GitHub 下载并解压项目，然后：
 
-需要 Python 3.9+。读取 Codex 或 DeepSeek Harness 压缩日志时需要 zstd。已安装 Homebrew 时，安装脚本会用它补齐缺失的依赖。没有 Homebrew 时请先准备好所需依赖。菜单栏图标用 Apple 命令行工具在本机编译，没有这些工具时会跳过，其他功能照常。若系统限制双击运行，可在终端进入已检查过的项目目录，运行以下命令。
+| 系统 | 操作 |
+|---|---|
+| macOS | 双击 `Install.command` |
+| Windows 10、11 | 双击 `Install.cmd` |
+| Linux | 在项目目录运行 `sh install.sh` |
 
-```sh
-zsh Install.command
-```
+安装脚本会检查依赖、设置登录后自动运行，并打开 http://127.0.0.1:8765/ 。只为当前用户安装，不需要管理员权限。首次采样需要一些时间。
+
+需要 Python 3.9+。读取 Codex 或 DeepSeek Harness 压缩日志时还需要 zstd，Python 3.14 自带，不用另装。
+
+- **macOS**：已安装 Homebrew 时，脚本会用它补齐缺失的依赖。菜单栏图标用 Apple 命令行工具在本机编译，没有这些工具时会跳过，其他功能照常。若系统限制双击运行，可在终端进入项目目录运行 `zsh Install.command`。
+- **Windows**：没有 Python 时，脚本会先问你，再用 winget 安装。微软商店版 Python 不能设置开机启动，请用 python.org 版本。若出现「Windows 已保护你的电脑」，可先看过源码，再选「更多信息」「仍要运行」。WSL 里的日志不会自动读取，可以在 WSL 里另装一份。
+- **Linux**：使用 systemd 用户服务，没有 systemd 时改用桌面自启动。系统通知需要 `notify-send`。
 
 ## 交给 AI 安装
 
 把仓库链接和这段话一起发给能操作本机终端的 AI。
 
-> 请在我的 Mac 上检查这个仓库的 README.md、AGENTS.md 和安装脚本，执行 zsh Install.command。只在本机部署，检查登录项和首次采样，打开总览。不要上传我的日志、历史数据或凭据。
+> 请在我的电脑上检查这个仓库的 README.md、AGENTS.md 和安装脚本，执行本系统对应的安装脚本。只在本机部署，检查登录项和首次采样，打开总览。不要上传我的日志、历史数据或凭据。
 
 ## 本地数据
 
-只读当前用户的客户端记录，按本地存在的模型动态生成列表。无记录时显示空状态。日志格式随客户端版本变化，云端用量可能缺失。日期和小时按这台 Mac 的时区归集，费用按用量发生当天的价格估算。
+只读当前用户的客户端记录，按本地存在的模型动态生成列表。无记录时显示空状态。日志格式随客户端版本变化，云端用量可能缺失。日期和小时按这台电脑的时区归集，费用按用量发生当天的价格估算。
 
 | 客户端 | 读取位置 |
 |---|---|
 | Claude Code | `~/.claude/projects`、`~/.config/claude/projects`、`CLAUDE_CONFIG_DIR`、`~/.claude_名称` 这类独立配置目录 |
-| Claude Desktop | `~/Library/Application Support/Claude`（和 `Claude-3p`）下 `local-agent-mode-sessions` 里的会话和用量文件。云端任务没有本机记录 |
+| Claude Desktop | 应用数据目录的 `Claude`（和 `Claude-3p`）下 `local-agent-mode-sessions` 里的会话和用量文件。云端任务没有本机记录 |
 | Codex | `~/.codex`、`CODEX_HOME`、`~/.codex_名称` 下的 `sessions` 和 `archived_sessions`，含 `.jsonl.zst` |
 | Antigravity、OpenCode、WorkBuddy、DeepSeek Harness、Qoder CN | 各自的本机会话记录 |
 | T3 Code | 它调用 Codex、Claude Code 等客户端，用量计入对应客户端，不重复计算。会读取它设置里的 `homePath` 来找到自定义目录 |
 | Kiro | 不支持。本机记录只有 credits，没有真实 token 数，本工具不用字数估算 |
+
+`~` 在 Windows 上是 `%USERPROFILE%`。应用数据目录在 macOS 是 `~/Library/Application Support`，在 Windows 是 `%APPDATA%`（商店版 Claude 在 `%LOCALAPPDATA%\Packages` 里，也会读取），在 Linux 是 `~/.config`。
 
 「数据来源」页会列出检查过的目录和找到的日志文件数，漏扫时先看这里。在终端设置过 `CLAUDE_CONFIG_DIR` 或 `CODEX_HOME` 的，请在同一个终端运行安装脚本，登录项会记住这些目录。
 
@@ -45,22 +55,29 @@ zsh Install.command
 
 项目按会话开始时所在的文件夹区分，仓库里的子文件夹和工作树并入仓库。Claude Code、Codex 和 Qoder CN 的日志写有文件夹，其他工具计入「未知项目」。
 
-服务仅监听 127.0.0.1，并拒绝其他网站发来的请求。程序、错误日志、历史、预算设置（`settings.json`）和采样数据库位于 ~/Library/Application Support/AI Token Monitor。请勿将此目录提交到仓库。公开分享时仅使用干净源码包。项目无需 API 密钥。
+服务仅监听 127.0.0.1，并拒绝其他网站发来的请求。程序、错误日志、历史、预算设置（`settings.json`）和采样数据库位于安装目录，请勿提交到仓库：
+
+| 系统 | 安装目录 |
+|---|---|
+| macOS | `~/Library/Application Support/AI Token Monitor` |
+| Windows | `%LOCALAPPDATA%\AI Token Monitor` |
+| Linux | `~/.local/share/ai-token-monitor` |
+
+公开分享时仅使用干净源码包。项目无需 API 密钥。
 
 ## 前台试用与停用
 
-前台试用可在源码目录运行 `python3 -B install.py --check` 和 `python3 -B server.py --port 8766 --no-menubar`，按 Ctrl+C 停止。前台模式会在当前程序目录生成本地历史和采样数据库。
+前台试用可在源码目录运行 `python3 -B install.py --check` 和 `python3 -B server.py --port 8766 --no-menubar`，按 Ctrl+C 停止。Windows 上把 `python3` 换成 `py -3`。前台模式会在当前程序目录生成本地历史和采样数据库。
 
-菜单栏图标可以右键隐藏，或在首页「设置预算和提醒」里关掉。停止并取消登录启动，保留程序与采样数据：
+Mac 的菜单栏图标可以右键隐藏，或在首页「设置预算和提醒」里关掉。停止并取消登录启动，保留程序与历史数据：
 
 ```sh
-launchctl bootout "gui/$(id -u)/local.ai-token-monitor"
-mv ~/Library/LaunchAgents/local.ai-token-monitor.plist ~/Library/LaunchAgents/local.ai-token-monitor.plist.disabled
+python3 -B install.py --uninstall
 ```
 
 ## 升级
 
-下载新版后再次双击 Install.command。安装器只替换程序文件，保留采样历史，旧程序放在安装目录的 `previous-日期` 文件夹里。升级失败会自动恢复旧版。同名登录项不是由本工具安装时，安装器会停止，不做改动。
+下载新版后再运行一次安装脚本。安装器只替换程序文件，保留采样历史，旧程序放在安装目录的 `previous-日期` 文件夹里。升级失败会自动恢复旧版。同名登录项不是由本工具安装时，安装器会停止，不做改动。
 
 ## 测试
 
@@ -71,6 +88,14 @@ python3 -B -m unittest discover -s tests
 ```
 
 ## 更新记录
+
+### 1.4.0（2026-12-17）
+
+- 支持 Windows 10、11 和 Linux：安装、登录后自动运行、升级、停用、系统通知，以及各系统的日志位置和时区。
+- 触屏操作：点一下看明细，再点一下展开当天，左右滑动看前后，双指缩放，长按后拖动选一段。
+- 修复：Mac 版 Safari 里触控板捏合不能缩放。
+- 修复：窄屏上导航不会停在当前页，下拉框高度不齐，项目表看不到用量。
+- 新增：`install.py --uninstall` 停止并取消登录启动。Python 3.14 不再需要另装 zstd。
 
 ### 1.3.0（2026-12-17）
 
