@@ -24,13 +24,14 @@ function dayRows(snapshot,date) {
     const points = Object.entries(snapshot.modelSeries[row.model]).filter(([hour])=>hour.startsWith(date+"T"));
     const sums = points.reduce((s,[,p])=>s.map((v,i)=>v+p[i]),[0,0,0,0,0]);
     const [read,other,cache,rest] = sums;
-    const priced = points.length>0 && row.low!=null;
+    const priced = points.length>0 && row.low!=null && (!sums[4] || read+other>sums[4]);
     const multiplier = row.basis==="峰谷价" ? 2 : 1;
     return {...row,read,other,total:read+other,hasData:points.length>0,
+      undetailed:row.low!=null?sums[4]:0,
       readLow:priced?cache:null,readHigh:priced?cache*multiplier:null,
       otherLow:priced?rest:null,otherHigh:priced?rest*multiplier:null,
       low:priced?cache+rest:null,high:priced?(cache+rest)*multiplier:null,
-      basis:points.length?row.basis:"当天无记录"};
+      basis:!points.length?"当天无记录":row.low!=null&&!priced?"无明细 · 未定价":row.basis};
   });
 }
 function renderChange(snapshot,range,names) {

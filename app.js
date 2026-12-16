@@ -52,6 +52,7 @@ function fillTable() {
       if (!i && row.total>0) {
         const share = row.read/row.total;
         cell.append(meterBar(share,"缓存读取 "+pct.format(share)));
+        if (row.undetailed>0) cell.append(part("small","quiet","含 "+number.format(row.undetailed)+" tokens 无明细，未计费用"));
       }
       tr.append(cell);
     });
@@ -67,7 +68,8 @@ function renderOverview(snapshot) {
   el("excluded").textContent = observed + " / " + snapshot.rows.length + " 个版本有本机记录 · " + Object.keys(snapshot.clients).length + " 个来源";
   el("cost").textContent = snapshot.covered ? money(snapshot.low, snapshot.high) : "—";
   el("covered").textContent = snapshot.coverage == null ? "暂无可计算的覆盖率" :
-    snapshot.covered + " 个可估价版本 · 覆盖 " + pct.format(snapshot.coverage);
+    snapshot.covered + " 个可估价版本 · 覆盖 " + pct.format(snapshot.coverage) +
+    (snapshot.undetailed ? " · 无明细 " + number.format(snapshot.undetailed) + " tokens 未定价" : "");
   const usageShare = snapshot.total ? snapshot.read / snapshot.total : 0;
   const costShare = snapshot.low ? snapshot.readCost / snapshot.low : 0;
   el("cache-rings").replaceChildren(
@@ -179,17 +181,24 @@ function renderClients(snapshot) {
     toggle(expanded.has(name));
     button.onclick=()=>toggle(button.getAttribute("aria-expanded")!=="true");
   }
-  const notes = [
+  const notes = [];
+  for (const [client,path,count] of snapshot.probes||[]) {
+    notes.push(client+" · "+path+" · "+(count==null?"没有这个目录":count+" 个日志文件"));
+  }
+  for (const [name,why] of [
     ["Qoder CN","项目会话暂未检出非零 token 明细"],
-    ["Claude Desktop","常规桌面目录暂未检出独立的用量明细"],
     ["Antigravity IDE","按会话和记录序号去重，暂无额外计数"],
     ["Antigravity CLI","暂未检出独立的生成用量"]
-  ];
-  el("source-notes").replaceChildren(...notes.filter(([name])=>!snapshot.clients[name]).map(([name,why])=>{
-    const p=document.createElement("p");
-    p.textContent=name+" · "+why;
-    return p;
-  }));
+  ]) if (!snapshot.clients[name]) notes.push(name+" · "+why);
+  const via = Object.entries(snapshot.via||{}).filter(([,n])=>n>0);
+  notes.push("T3 Code · 它调用 Codex、Claude Code 等客户端，用量计入对应客户端，不重复计算"+
+    (via.length ? "。其中经 T3 Code 启动："+via.map(([c,n])=>c+" "+number.format(n)+" tokens").join("，") : ""));
+  notes.push("Kiro · "+(snapshot.detected?.Kiro?"已检测到，":"")+"暂不支持。它的本机记录只有 credits，没有真实 token 数");
+  const skipped = snapshot.skipped||{};
+  if (skipped.records) notes.push("已跳过 "+number.format(skipped.records)+" 条无法读取的记录");
+  if (skipped.files) notes.push("有 "+number.format(skipped.files)+" 个文件未能完整读取");
+  if (skipped.zstd) notes.push("缺少 zstd，"+number.format(skipped.zstd)+" 个压缩日志未计入");
+  el("source-notes").replaceChildren(...notes.map(text=>part("p","",text)));
 }
 
 function renderRates(snapshot) {
@@ -198,8 +207,8 @@ function renderRates(snapshot) {
   const rates = snapshot.rates || [];
   const rows = rates.filter(row=>row.model.toLowerCase().includes(query) &&
     (filter==="all" || Boolean(row.values)===(filter==="rated")));
-  const unpriced = snapshot.rows.filter(r=>r.low==null).reduce((n,r)=>n+r.total,0);
-  el("rate-summary").textContent = "12 月 13 日更新 · 用量覆盖 "+(snapshot.coverage==null?"—":pct.format(snapshot.coverage))+" · 未定价 "+number.format(unpriced)+" tokens";
+  const unpriced = snapshot.rows.reduce((n,r)=>n+(r.low==null?r.total:r.undetailed||0),0);
+  el("rate-summary").textContent = "官方价格核对于 12 月 16 日 · 用量覆盖 "+(snapshot.coverage==null?"—":pct.format(snapshot.coverage))+" · 未定价 "+number.format(unpriced)+" tokens";
   el("rate-note").textContent = "显示 "+rows.length+" 项 · 色条按当前最高单价缩放。峰谷区间从低到高排列。点击定价依据查看来源。";
   const fmt = new Intl.NumberFormat("en-US",{maximumFractionDigits:6});
   const maxRate = Math.max(0,...rows.flatMap(row=>Object.values(row.values||{}).map(v=>v*(row.peak?2:1))));
@@ -222,6 +231,7 @@ function renderRates(snapshot) {
       link.target="_blank";
       link.rel="noopener noreferrer";
       link.textContent=row.basis;
+      if(row.checked) link.title="核对日期 "+row.checked;
       cell.append(link);
     } else cell.textContent=row.basis;
     return tr;

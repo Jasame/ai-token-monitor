@@ -1,5 +1,4 @@
 import audit
-import sqlite3
 from urllib.parse import urlsplit, parse_qs
 import argparse
 import json
@@ -31,9 +30,9 @@ def collect(interval):
         began = time.monotonic()
         try:
             raw = subprocess.run([sys.executable, "-B", "collect.py"], cwd=ROOT, check=True,
-                                 stdout=subprocess.PIPE, timeout=150).stdout
+                                 stdout=subprocess.PIPE, timeout=600).stdout
             output = subprocess.run([sys.executable, "-B", "estimate.py"], cwd=ROOT, input=raw,
-                                    check=True, stdout=subprocess.PIPE, timeout=15).stdout
+                                    check=True, stdout=subprocess.PIPE, timeout=60).stdout
             result = json.loads(output)
             if sum(c["read"]+c["other"] for c in result["clients"].values()) != result["total"] or result["read"] + result["other"] != result["total"]:
                 raise ValueError("Unexpected snapshot")
@@ -42,11 +41,13 @@ def collect(interval):
             with lock:
                 last = encoded
                 state.update(phase="live", error=None)
-        except (sqlite3.Error, OSError, ValueError, KeyError, subprocess.SubprocessError) as exc:
+        except Exception as exc:  # Keep the loop alive. The last good snapshot stays visible.
             print(f"采样失败 ({type(exc).__name__})", file=sys.stderr, flush=True)
             with lock:
                 state.update(phase="error", error="本次采样失败。保留上次成功结果，等待自动重试。")
-        time.sleep(max(2, interval - (time.monotonic() - began)))
+        spent = time.monotonic() - began
+        # Large histories take longer to read. Rest at least as long as the scan took.
+        time.sleep(max(2, interval - spent, spent))
 
 class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
