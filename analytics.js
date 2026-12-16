@@ -1,4 +1,42 @@
 "use strict";
+const calm = matchMedia("(prefers-reduced-motion: reduce)");
+const whole = new Intl.NumberFormat("zh-CN", {style:"percent", maximumFractionDigits:0});
+const ease = t => 1 - (1 - t) ** 4;
+function compact(n) {
+  const [size,unit] = n >= 1e8 ? [1e8," 亿"] : n >= 1e4 ? [1e4," 万"] : [1,""];
+  const v = n / size;
+  return (size === 1 ? number.format(Math.round(v)) : v >= 100 ? number.format(Math.round(v)) : v.toFixed(v >= 10 ? 1 : 2)) + unit;
+}
+/* Count a number up or down to its new value. */
+const rolling = new WeakMap();
+function roll(node, value, format, jump) {
+  const last = rolling.get(node) || {shown:0, frame:0};
+  cancelAnimationFrame(last.frame);
+  const put = v => { last.shown = v; const text = format(v); if (node.textContent !== text) node.textContent = text; };
+  rolling.set(node, last);
+  if (jump || calm.matches || document.hidden || last.shown === value) return put(value);
+  const start = last.shown, began = performance.now();
+  const tick = now => {
+    const t = Math.min(1, (now - began) / 750);
+    put(t < 1 ? start + (value - start) * ease(t) : value);
+    if (t < 1) last.frame = requestAnimationFrame(tick);
+  };
+  last.frame = requestAnimationFrame(tick);
+}
+/* Slide the highlight of every segmented control to its pressed button. */
+function slideMarks() {
+  for (const group of document.querySelectorAll(".seg")) {
+    let mark = group.querySelector(":scope > i");
+    if (!mark) { mark = part("i",""); mark.setAttribute("aria-hidden","true"); group.prepend(mark); }
+    const on = group.querySelector("[aria-pressed=true]");
+    mark.style.opacity = on ? 1 : 0;
+    if (!on) continue;
+    mark.style.width = on.offsetWidth + "px";
+    mark.style.transform = "translateX(" + on.offsetLeft + "px)";
+  }
+}
+addEventListener("resize", slideMarks);
+addEventListener("load", () => { slideMarks(); requestAnimationFrame(() => document.documentElement.classList.add("ready")); });
 function params() {return new URLSearchParams(location.search);}
 function saveParams(values) {
   const url = new URL(location.href);
@@ -91,7 +129,8 @@ document.addEventListener("DOMContentLoaded",()=>{
   applyAppearance(document.documentElement.dataset.mode);
   for(const button of document.querySelectorAll("button[data-mode]")){
     button.onclick=()=>{
-      applyAppearance(button.dataset.mode);
+      const change=()=>{applyAppearance(button.dataset.mode);slideMarks();};
+      if(document.startViewTransition && !calm.matches) document.startViewTransition(change); else change();
       try {localStorage.setItem("monitor-theme",button.dataset.mode);} catch {}
     };
   }
@@ -111,37 +150,34 @@ function meterBar(fraction,label,type="share") {
   track.append(bar);
   return track;
 }
-function ringChart(label,fraction) {
-  const group=part("div","ring-group");
-  const ring=part("div","ring");
-  ring.style.setProperty("--portion",(fraction||0)*100+"%");
-  if(fraction==null) ring.classList.add("empty");
-  ring.append(part("strong","",fraction==null?"—":pct.format(fraction)));
-  group.append(ring,part("span","quiet",label));
-  return group;
+function splitBar(cache,rest,label) {
+  const track=part("span","bar");
+  track.title=label;
+  for(const share of [cache,rest]) { const piece=part("i",""); piece.style.width=share*100+"%"; track.append(piece); }
+  return track;
 }
+/* One strip for all sources. Elements stay, so widths glide when a new sample arrives. */
 function renderClientMix(clients,total) {
   const container=el("client-mix");
-  container.replaceChildren();
-  if(!total) return;
-  const circle=part("div","ring client-ring");
-  const list=part("div","client-key");
-  let offset=0;
-  const stops=[];
-  clients.forEach(([name,row],index)=>{
-    const share=(row.read+row.other)/total;
-    const color="var(--series"+index%8+")";
-    stops.push(color+" "+offset+"% "+(offset+share*100)+"%");
-    offset+=share*100;
-    const key=part("div","client-item");
-    const dot=part("i","");
-    dot.style.background=color;
-    key.append(dot,part("span","",name),part("strong","",share>0 && share<.0001?"<0.01%":pct.format(share)));
-    list.append(key);
+  if(!total) { container.replaceChildren(); return; }
+  if(container.children.length!==2) container.replaceChildren(part("div","strip"),part("ul","strip-key"));
+  const [strip,key]=container.children;
+  const have=new Map([...strip.children].map(n=>[n.dataset.name,n]));
+  const pieces=clients.map(([name,row],index)=>{
+    const piece=have.get(name)||part("i","");
+    piece.dataset.name=name;
+    piece.title=name;
+    piece.style.flexGrow=(row.read+row.other)/total;
+    piece.style.background="var(--series"+index%8+")";
+    return piece;
   });
-  circle.style.background="conic-gradient("+stops.join(",")+")";
-  circle.append(part("strong","",clients.length+" 个来源"));
-  container.append(circle,list);
+  if(pieces.length!==strip.children.length || pieces.some((p,i)=>strip.children[i]!==p)) strip.replaceChildren(...pieces);
+  key.replaceChildren(...clients.map(([name,row],index)=>{
+    const share=(row.read+row.other)/total, item=part("li",""), dot=part("i","");
+    dot.style.background="var(--series"+index%8+")";
+    item.append(dot,part("span","",name),part("strong","",share>0 && share<.0001?"<0.01%":pct.format(share)));
+    return item;
+  }));
 }
 function renderLeaders(container,items,cost) {
   const top=items.filter(([,value])=>value>0).sort((a,b)=>b[1]-a[1]).slice(0,3);
@@ -204,9 +240,13 @@ function renderRhythm(snapshot,range,names) {
     tile.disabled=cell.future;
     tile.setAttribute("aria-label",cell.label);
     tile.title=cell.label;
+    tile.style.animationDelay=(Number(cell.hour)*14+dates.indexOf(cell.date)*8)+"ms";
     if(cell.amount>0) tile.dataset.level=String(Math.ceil(Math.sqrt(cell.amount/peak.amount)*5));
     tile.onmouseenter=tile.onfocus=tile.onclick=()=>detail.textContent=cell.label;
     fragment.append(tile);
   }
   grid.replaceChildren(fragment);
+  const about=[range,offset,...names].join();
+  grid.classList.toggle("enter",grid.dataset.about!==about);
+  grid.dataset.about=about;
 }

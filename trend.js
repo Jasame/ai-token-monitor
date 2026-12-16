@@ -16,6 +16,8 @@ const tokenTrend = (() => {
   const zero = () => [0,0,0,0,0];
   const hourMs = 3600000, dayMs = 24 * hourMs;
   const palette = Array.from({length:8},(_,i)=>"var(--series"+i+")");
+  let blend = 1, frame = 0, about = "";
+  const before = [new Map(),new Map()], drawn = [new Map(),new Map()];
   let snapshot, range = "today", points = [], frames = [], selected = [], comparisons = [];
 
   function colorFor(index) {
@@ -100,6 +102,16 @@ const tokenTrend = (() => {
     const stepScale = 10 ** Math.floor(Math.log10(peak ? peak / 4 : 1));
     const step = [1,2,2.5,5,10].find(n=>n*stepScale >= peak/4) * stepScale;
     const max = step * 4;
+    const past = before[cost?1:0], keep = drawn[cost?1:0];
+    if (blend===1) keep.clear();
+    const sample = (list,f) => { const at=f*(list.length-1), i=Math.floor(at); return list[i]+((list[i+1]??list[i])-list[i])*(at-i); };
+    const heights = (key,values) => {
+      const goal = values.map(v=>v/max);
+      const old = past.get(key) || [0];
+      const now = blend===1 ? goal : goal.map((v,i)=>{ const a=sample(old,goal.length>1?i/(goal.length-1):0); return a+(v-a)*blend; });
+      keep.set(key,now);
+      return now;
+    };
     const x = i => left + (points.length === 1 ? plot / 2 : plot * i / (points.length - 1));
     const y = value => bottom - (bottom - top) * value / max;
     for (let i=0;i<=4;i++) {
@@ -117,13 +129,17 @@ const tokenTrend = (() => {
     for (const model of tracks) {
       for (const [index, style] of [[offset,"cache"],[offset+1,"rest"]]) {
         const color = selected.length > 1 ? model.color : style === "cache" ? palette[0] : palette[3];
+        const shape = heights(model.name+style,model.points.map(p=>p.values[index])).map(v=>v*max);
+        const path = shape.map((v,i)=>x(i)+","+y(v)).join(" ");
+        if (selected.length===1 && style==="cache" && points.length>1)
+          chart.append(node("polygon",{points:x(0)+","+bottom+" "+path+" "+x(points.length-1)+","+bottom,class:"area",fill:color}));
         const line = node("polyline",{
-          points:model.points.map((p,i)=>x(i)+","+y(p.values[index])).join(" "),
+          points:path,
           class:"series " + style,stroke:color
         });
         if (style === "rest") line.setAttribute("stroke-dasharray","6 3");
         const dot = node("circle",{
-          cx:x(active),cy:y(model.points[active].values[index]),r:4,fill:color
+          cx:x(active),cy:y(shape[active]),r:4,fill:color
         });
         chart.append(line,dot);
       }
@@ -184,7 +200,19 @@ const tokenTrend = (() => {
     renderRhythm(snapshot,range,model?names:[]);
     renderChange(snapshot,range==="today"?"1":range,model?names:[]);
     byId("trend-note").textContent = notes.join("");
-    showPoint();
+    const next = [range,...names].join()+snapshot.stamp;
+    if (next===about || calm.matches || document.hidden) { blend=1; about=next; showPoint(); return; }
+    about = next;
+    cancelAnimationFrame(frame);
+    drawn.forEach((m,i)=>before[i]=new Map(m));
+    const began = performance.now();
+    const tick = now => {
+      const t = Math.min(1,(now-began)/650);
+      blend = t<1 ? ease(Math.max(0,t)) : 1;
+      showPoint();
+      if (t<1) frame = requestAnimationFrame(tick);
+    };
+    tick(began);
   }
 
   byId("rhythm-metric").addEventListener("change",()=>refresh(false));
@@ -201,14 +229,17 @@ const tokenTrend = (() => {
   buttons.forEach(button=>button.addEventListener("click",()=>{
     range=button.dataset.range;
     buttons.forEach(b=>b.setAttribute("aria-pressed",String(b===button)));
+    slideMarks();
     refresh(true);
   }));
-  charts.forEach((chart,index)=>chart.addEventListener("pointerdown",e=>{
+  for (const type of ["pointerdown","pointermove"]) charts.forEach((chart,index)=>chart.addEventListener(type,e=>{
     if (points.length<2) return;
     const {left,plot,width}=frames[index];
     const box=chart.getBoundingClientRect();
     const fraction=((e.clientX-box.left)*width/box.width-left)/plot;
-    selector.value=Math.round(Math.max(0,Math.min(1,fraction))*(points.length-1));
+    const pick=String(Math.round(Math.max(0,Math.min(1,fraction))*(points.length-1)));
+    if (pick===selector.value) return;
+    selector.value=pick;
     showPoint();
   }));
   new ResizeObserver(showPoint).observe(byId("trend-usage"));

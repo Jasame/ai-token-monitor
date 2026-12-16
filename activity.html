@@ -2,8 +2,9 @@
 <html lang="zh-Hans">
 <head>
 <meta charset="utf-8">
+<meta name="color-scheme" content="light dark">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>活动日历 · AI 用量监测</title>
+<title>活动日历 · AI Token Monitor</title>
 <script src="/analytics.js"></script>
 <link rel="stylesheet" href="/style.css">
 
@@ -11,13 +12,13 @@
 <script src="/app.js" defer></script>
 </head>
 <body>
-<main><nav aria-label="主要页面"><div class="brand"><span aria-hidden="true"><i></i><i></i><i></i></span>Token Monitor</div><a href="/">总览</a><a href="/activity" aria-current="page">活动日历</a><a href="/trends">趋势对比</a><a href="/models">模型明细</a><a href="/audit">采样核对</a><a href="/sources">数据来源</a><a href="/pricing">模型价格</a><div class="appearance" role="group" aria-label="外观"><button data-mode="system" title="跟随系统" aria-label="跟随系统"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 4h18v13H3z M12 17v3 M8 20h8"/></svg></button><button data-mode="light" title="浅色" aria-label="浅色"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M17 12a5 5 0 1 1-10 0 5 5 0 1 1 10 0 M12 2v2 M12 20v2 M2 12h2 M20 12h2 M5 5l1.5 1.5 M17.5 17.5L19 19 M5 19l1.5-1.5 M17.5 6.5L19 5"/></svg></button><button data-mode="dark" title="深色" aria-label="深色"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20.5 15A9 9 0 0 1 9 3.5 9 9 0 1 0 20.5 15Z"/></svg></button></div></nav>
+<main><nav aria-label="主要页面"><a class="brand" href="/" aria-label="AI Token Monitor 首页"><span aria-hidden="true"><i></i><i></i><i></i></span>AI Token Monitor</a><div class="links"><a href="/">总览</a><a href="/trends">趋势</a><a href="/activity" aria-current="page">日历</a><a href="/models">模型</a><span class="gap" aria-hidden="true"></span><a href="/sources">来源</a><a href="/pricing">价格</a><a href="/audit">核对</a></div><div class="appearance seg" role="group" aria-label="外观"><button data-mode="system" title="跟随系统" aria-label="跟随系统"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 4h18v13H3z M12 17v3 M8 20h8"/></svg></button><button data-mode="light" title="浅色" aria-label="浅色"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M17 12a5 5 0 1 1-10 0 5 5 0 1 1 10 0 M12 2v2 M12 20v2 M2 12h2 M20 12h2 M5 5l1.5 1.5 M17.5 17.5L19 19 M5 19l1.5-1.5 M17.5 6.5L19 5"/></svg></button><button data-mode="dark" title="深色" aria-label="深色"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20.5 15A9 9 0 0 1 9 3.5 9 9 0 1 0 20.5 15Z"/></svg></button></div></nav>
 <header class="mast">
   <div><h1>活动日历</h1></div>
   <div class="status" role="status"><span id="phase">正在连接</span><small id="stamp">等待首次采样</small></div>
 </header>
 <p id="sample-notice" class="sample-notice" role="status" hidden></p>
-<section class="panel"><div class="section-head"><div><h2>近 30 天活动强度</h2><p class="quiet">按UTC+8 日期归集。颜色越鲜明，所选指标越高；点击日期查看分项。</p></div><label>日历指标 <select id="day-metric"><option value="tokens">用量 · tokens</option><option value="cost">费用 · USD（谷价）</option></select></label></div>
+<section class="panel"><div class="section-head"><div><h2>近 30 天活动强度</h2><p class="quiet">颜色越强，用得越多。点某一天看当天用在哪些模型。</p></div><label>日历指标 <select id="day-metric"><option value="tokens">用量 · tokens</option><option value="cost">费用 · USD（谷价）</option></select></label></div>
 <div class="weeklabels" aria-hidden="true"><span>周一</span><span>周二</span><span>周三</span><span>周四</span><span>周五</span><span>周六</span><span>周日</span></div><div id="calendar"></div>
 <section class="day-detail" aria-live="polite"><h2 id="day-title">等待首次采样</h2><div id="day-values"></div><div id="day-mix"></div><p id="day-models" class="note"></p><p id="day-coverage" class="quiet note"></p></section><p class="quiet note">仅计有时间戳的记录。费用小计仅含可估价用量，当天数据截至最近一次成功采样。</p></section>
 <footer>仅本机 · UTC+8</footer></main>

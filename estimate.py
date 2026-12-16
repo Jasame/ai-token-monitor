@@ -124,7 +124,7 @@ coverage=sum(r['total']-r['undetailed'] for r in rows if r['low'] is not None)/t
 report=dict(stamp=source['stamp'],rows=rows,read=sum(r['read'] for r in rows),other=sum(r['other'] for r in rows),
     total=sum(r['total'] for r in rows),low=float(read_cost+other_cost),high=float(high_cost),readCost=float(read_cost),otherCost=float(other_cost),
     readHigh=float(read_high),otherHigh=float(other_high),covered=sum(r['low'] is not None for r in rows),coverage=coverage,
-    undetailed=sum(r['undetailed'] for r in rows),version='1.1.0')
+    undetailed=sum(r['undetailed'] for r in rows),version='1.2.0')
 
 report['rates']=[]
 for name in sorted(set(price) | {r['model'] for r in rows},key=lambda m:(m not in price,m)):

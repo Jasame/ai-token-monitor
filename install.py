@@ -18,7 +18,7 @@ domain = f'gui/{os.getuid()}'
 job = domain + '/' + label
 files = """server.py collect.py estimate.py audit.py names.py
 index.html activity.html trends.html models.html audit.html sources.html pricing.html
-app.js insights.js trend.js audit.js analytics.js style.css""".split()
+app.js stage.js insights.js trend.js audit.js analytics.js style.css""".split()
 
 
 def check():

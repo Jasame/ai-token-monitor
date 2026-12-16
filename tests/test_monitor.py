@@ -284,5 +284,17 @@ class Installer(Case):
         self.assertEqual((self.app/'server.py').read_text(), 'old')
 
 
+class Pages(unittest.TestCase):
+    def test_every_served_file_is_installed_and_every_link_is_served(self):
+        import re
+        root = Path(__file__).resolve().parent.parent
+        server = (root/'server.py').read_text()
+        listed = re.search(r'files = """(.*?)"""', (root/'install.py').read_text(), re.S).group(1).split()
+        served = {p.name for p in root.iterdir() if p.suffix in ('.html', '.js', '.css')}
+        self.assertEqual(served, {n for n in listed if not n.endswith('.py')})
+        for page in root.glob('*.html'):
+            for link in re.findall(r'(?:src|href)="(/[^"?]*)"', page.read_text()):
+                self.assertIn('"'+link+'"', server, page.name)
+
 if __name__ == '__main__':
     unittest.main()

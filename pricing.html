@@ -2,15 +2,16 @@
 <html lang="zh-Hans">
 <head>
 <meta charset="utf-8">
+<meta name="color-scheme" content="light dark">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>模型价格 · AI 用量监测</title>
+<title>模型价格 · AI Token Monitor</title>
 <script src="/analytics.js"></script>
 <link rel="stylesheet" href="/style.css">
 
 <script src="/app.js" defer></script>
 </head>
 <body>
-<main><nav aria-label="主要页面"><div class="brand"><span aria-hidden="true"><i></i><i></i><i></i></span>Token Monitor</div><a href="/">总览</a><a href="/activity">活动日历</a><a href="/trends">趋势对比</a><a href="/models">模型明细</a><a href="/audit">采样核对</a><a href="/sources">数据来源</a><a href="/pricing" aria-current="page">模型价格</a><div class="appearance" role="group" aria-label="外观"><button data-mode="system" title="跟随系统" aria-label="跟随系统"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 4h18v13H3z M12 17v3 M8 20h8"/></svg></button><button data-mode="light" title="浅色" aria-label="浅色"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M17 12a5 5 0 1 1-10 0 5 5 0 1 1 10 0 M12 2v2 M12 20v2 M2 12h2 M20 12h2 M5 5l1.5 1.5 M17.5 17.5L19 19 M5 19l1.5-1.5 M17.5 6.5L19 5"/></svg></button><button data-mode="dark" title="深色" aria-label="深色"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20.5 15A9 9 0 0 1 9 3.5 9 9 0 1 0 20.5 15Z"/></svg></button></div></nav>
+<main><nav aria-label="主要页面"><a class="brand" href="/" aria-label="AI Token Monitor 首页"><span aria-hidden="true"><i></i><i></i><i></i></span>AI Token Monitor</a><div class="links"><a href="/">总览</a><a href="/trends">趋势</a><a href="/activity">日历</a><a href="/models">模型</a><span class="gap" aria-hidden="true"></span><a href="/sources">来源</a><a href="/pricing" aria-current="page">价格</a><a href="/audit">核对</a></div><div class="appearance seg" role="group" aria-label="外观"><button data-mode="system" title="跟随系统" aria-label="跟随系统"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 4h18v13H3z M12 17v3 M8 20h8"/></svg></button><button data-mode="light" title="浅色" aria-label="浅色"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M17 12a5 5 0 1 1-10 0 5 5 0 1 1 10 0 M12 2v2 M12 20v2 M2 12h2 M20 12h2 M5 5l1.5 1.5 M17.5 17.5L19 19 M5 19l1.5-1.5 M17.5 6.5L19 5"/></svg></button><button data-mode="dark" title="深色" aria-label="深色"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20.5 15A9 9 0 0 1 9 3.5 9 9 0 1 0 20.5 15Z"/></svg></button></div></nav>
 <header class="mast">
   <div><h1>模型价格</h1></div>
   <div class="status" role="status"><span id="phase">正在连接</span><small id="stamp">等待首次采样</small></div>

@@ -15,6 +15,7 @@ ROOT = Path(__file__).resolve().parent
 FILES = {"/": ("index.html", "text/html"), "/app.js": ("app.js", "text/javascript"),
          "/trend.js": ("trend.js", "text/javascript"), "/style.css": ("style.css", "text/css")}
 FILES.update({path: (path[1:] + ".html", "text/html") for path in ("/trends", "/models", "/activity", "/audit", "/sources", "/pricing")})
+FILES["/stage.js"] = ("stage.js", "text/javascript")
 FILES["/insights.js"] = ("insights.js", "text/javascript")
 FILES["/analytics.js"] = ("analytics.js","text/javascript")
 FILES["/audit.js"] = ("audit.js","text/javascript")

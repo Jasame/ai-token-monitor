@@ -2,8 +2,9 @@
 <html lang="zh-Hans">
 <head>
 <meta charset="utf-8">
+<meta name="color-scheme" content="light dark">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>数据来源 · AI 用量监测</title>
+<title>数据来源 · AI Token Monitor</title>
 <script src="/analytics.js"></script>
 <link rel="stylesheet" href="/style.css">
 
@@ -11,7 +12,7 @@
 <script src="/app.js" defer></script>
 </head>
 <body>
-<main><nav aria-label="主要页面"><div class="brand"><span aria-hidden="true"><i></i><i></i><i></i></span>Token Monitor</div><a href="/">总览</a><a href="/activity">活动日历</a><a href="/trends">趋势对比</a><a href="/models">模型明细</a><a href="/audit">采样核对</a><a href="/sources" aria-current="page">数据来源</a><a href="/pricing">模型价格</a><div class="appearance" role="group" aria-label="外观"><button data-mode="system" title="跟随系统" aria-label="跟随系统"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 4h18v13H3z M12 17v3 M8 20h8"/></svg></button><button data-mode="light" title="浅色" aria-label="浅色"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M17 12a5 5 0 1 1-10 0 5 5 0 1 1 10 0 M12 2v2 M12 20v2 M2 12h2 M20 12h2 M5 5l1.5 1.5 M17.5 17.5L19 19 M5 19l1.5-1.5 M17.5 6.5L19 5"/></svg></button><button data-mode="dark" title="深色" aria-label="深色"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20.5 15A9 9 0 0 1 9 3.5 9 9 0 1 0 20.5 15Z"/></svg></button></div></nav>
+<main><nav aria-label="主要页面"><a class="brand" href="/" aria-label="AI Token Monitor 首页"><span aria-hidden="true"><i></i><i></i><i></i></span>AI Token Monitor</a><div class="links"><a href="/">总览</a><a href="/trends">趋势</a><a href="/activity">日历</a><a href="/models">模型</a><span class="gap" aria-hidden="true"></span><a href="/sources" aria-current="page">来源</a><a href="/pricing">价格</a><a href="/audit">核对</a></div><div class="appearance seg" role="group" aria-label="外观"><button data-mode="system" title="跟随系统" aria-label="跟随系统"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 4h18v13H3z M12 17v3 M8 20h8"/></svg></button><button data-mode="light" title="浅色" aria-label="浅色"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M17 12a5 5 0 1 1-10 0 5 5 0 1 1 10 0 M12 2v2 M12 20v2 M2 12h2 M20 12h2 M5 5l1.5 1.5 M17.5 17.5L19 19 M5 19l1.5-1.5 M17.5 6.5L19 5"/></svg></button><button data-mode="dark" title="深色" aria-label="深色"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20.5 15A9 9 0 0 1 9 3.5 9 9 0 1 0 20.5 15Z"/></svg></button></div></nav>
 <header class="mast">
   <div><h1>数据来源</h1></div>
   <div class="status" role="status"><span id="phase">正在连接</span><small id="stamp">等待首次采样</small></div>
@@ -21,5 +22,8 @@
 <p id="client-summary" class="quiet">等待本机采样</p>
 <div class="distribution" id="client-mix"></div><div class="table-scroll"><table><thead><tr><th>客户端 / 模型</th><th>缓存读取</th><th>其余 tokens</th><th>累计 tokens</th><th>占比</th></tr></thead><tbody id="client-rows"></tbody></table></div>
 <p class="quiet note">点击客户端展开模型，再点模型查看趋势。Codex 包含当前及归档会话的 .jsonl 和 .jsonl.zst。OpenCode 包含会话校正。内部模型代号按原名展示，缺少费率的用量仅计入 tokens。</p></section>
+<section class="panel"><h2>Codex 会话日志</h2><p class="quiet">按日志格式区分的累计用量</p>
+<p class="chart-label">.jsonl <output id="plain">—</output></p><progress id="plain-bar" value="0" max="1" aria-label="未压缩日志累计用量"></progress>
+<p class="chart-label">.jsonl.zst <output id="compressed">—</output></p><progress id="compressed-bar" value="0" max="1" aria-label="压缩日志累计用量"></progress></section>
 <section class="panel note"><h2>来源覆盖情况</h2><div id="source-notes" class="quiet"></div>
 <p class="quiet note">只统计当前用户可读取的本机用量记录，纯云端会话可能未计入。</p></section><footer>仅本机 · UTC+8</footer></main></body></html>

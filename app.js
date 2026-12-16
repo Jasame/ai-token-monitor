@@ -39,8 +39,11 @@ function fillTable() {
     el("models").replaceChildren(row);
     return;
   }
+  const before = new Map([...el("models").rows].map(tr => [tr.dataset.name, tr.getBoundingClientRect().top]));
+  const widest = Math.max(1, ...rows.map(row => row[key === "low" ? "low" : "total"] ?? 0));
   el("models").replaceChildren(...rows.map(row => {
     const tr = document.createElement("tr");
+    tr.dataset.name = row.model;
     if (row.hasData === false) tr.className = "no-record";
     const showTokens = amount => row.hasData === false ? "—" : number.format(amount);
     const values = [row.model, showTokens(row.read), showTokens(row.other),
@@ -50,50 +53,37 @@ function fillTable() {
       if (!i) cell.scope = "row";
       cell.textContent = value;
       if (!i && row.total>0) {
-        const share = row.read/row.total;
-        cell.append(meterBar(share,"缓存读取 "+pct.format(share)));
+        const cost = key === "low", sum = cost ? row.low : row.total, cached = cost ? row.readLow : row.read;
+        if (sum > 0) cell.append(splitBar(cached / widest, (sum - cached) / widest, "缓存占 " + pct.format(cached / sum)));
         if (row.undetailed>0) cell.append(part("small","quiet","含 "+number.format(row.undetailed)+" tokens 无明细，未计费用"));
       }
       tr.append(cell);
     });
     return tr;
   }));
+  if (!calm.matches && before.size) for (const tr of el("models").rows) {
+    const was = before.get(tr.dataset.name), now = tr.getBoundingClientRect().top;
+    if (was != null && was !== now && Math.abs(was - now) < 900) tr.animate([{transform:"translateY("+(was-now)+"px)"},{transform:"none"}],{duration:520,easing:"cubic-bezier(.2,.8,.2,1)"});
+  }
 }
 
-function renderOverview(snapshot) {
-  el("total").textContent = number.format(snapshot.total);
-  el("cache").textContent = number.format(snapshot.read);
-  el("other").textContent = "其余 tokens " + number.format(snapshot.other);
-  const observed = snapshot.rows.filter(row => row.hasData !== false).length;
-  el("excluded").textContent = observed + " / " + snapshot.rows.length + " 个版本有本机记录 · " + Object.keys(snapshot.clients).length + " 个来源";
-  el("cost").textContent = snapshot.covered ? money(snapshot.low, snapshot.high) : "—";
-  el("covered").textContent = snapshot.coverage == null ? "暂无可计算的覆盖率" :
-    snapshot.covered + " 个可估价版本 · 覆盖 " + pct.format(snapshot.coverage) +
-    (snapshot.undetailed ? " · 无明细 " + number.format(snapshot.undetailed) + " tokens 未定价" : "");
-  const usageShare = snapshot.total ? snapshot.read / snapshot.total : 0;
-  const costShare = snapshot.low ? snapshot.readCost / snapshot.low : 0;
-  el("cache-rings").replaceChildren(
-    ringChart("用量 · 缓存占比",snapshot.total ? usageShare : null),
-    ringChart("费用 · 缓存占比（谷价）",snapshot.low ? costShare : null)
-  );
-  el("cost-split").textContent = snapshot.covered ? "缓存 " + money(snapshot.readCost, snapshot.readHigh) +
-    " · 其余 " + money(snapshot.otherCost, snapshot.otherHigh) : "暂无可估价用量";
+function renderCodexLogs(snapshot) {
   const plain = snapshot.codex[".jsonl"];
   const compressed = snapshot.codex[".zst"];
   const max = Math.max(plain, compressed, 1);
   for (const [id, value] of [["plain", plain], ["compressed", compressed]]) {
-    el(id).textContent = number.format(value);
+    el(id).textContent = number.format(value) + " tokens";
     el(id + "-bar").max = max;
     el(id + "-bar").value = value;
   }
-  renderRanking(snapshot);
-  renderDaily(snapshot);
 }
 
 function render(snapshot) {
+  const grown = current ? snapshot.total - current.total : 0;
   current = snapshot;
   if (el("rate-rows")) renderRates(snapshot);
-  if (el("total")) renderOverview(snapshot);
+  if (el("plot")) homeStage.update(snapshot);
+  if (el("plain")) renderCodexLogs(snapshot);
   if (el("calendar")) renderCalendar(snapshot);
   if (scope) {
     scope.options[0].textContent="全部 "+snapshot.rows.length+" 个";
@@ -102,12 +92,14 @@ function render(snapshot) {
   if (el("client-rows")) renderClients(snapshot);
   if (el("audit-results")) refreshAudit();
   if (el("trend-model")) tokenTrend.update(snapshot);
-  el("stamp").textContent = "采样于 " + localTime.format(new Date(snapshot.stamp));
+  el("stamp").textContent = "采样于 " + localTime.format(new Date(snapshot.stamp)) + (grown > 0 ? "，新增 " + compact(grown) : "");
+  slideMarks();
 }
 
 function status(message, kind) {
   if (el("phase").textContent !== message) el("phase").textContent = message;
   el("phase").dataset.state = kind;
+  document.documentElement.dataset.phase = kind;
 }
 
 function notice(message) {
@@ -121,7 +113,10 @@ async function poll() {
     const response = await fetch("/api/snapshot", {signal: AbortSignal.timeout(30000)});
     if (!response.ok) throw new Error("Snapshot unavailable");
     const {snapshot, phase, lastAttempt} = await response.json();
-    if (snapshot && snapshot.stamp !== current?.stamp) render(snapshot);
+    if (snapshot && snapshot.stamp !== current?.stamp) {
+      render(snapshot);
+      try { sessionStorage.setItem("monitor-last", JSON.stringify(snapshot)); } catch {}
+    }
     if (phase === "error") {
       status("采样失败 · 自动重试", "error");
       const time = lastAttempt ? "上次尝试 " + localTime.format(new Date(lastAttempt)) + "。" : "";
@@ -148,7 +143,11 @@ if (scope) {
 scope?.addEventListener("change", fillTable);
 sort?.addEventListener("change", fillTable);
 search?.addEventListener("input", fillTable);
-poll();
+/* Paint the previous sample at once when moving between pages. The poll replaces it. */
+document.addEventListener("DOMContentLoaded", () => {
+  try { const kept = JSON.parse(sessionStorage.getItem("monitor-last")); if (kept && !current) render(kept); } catch { current = null; }
+  poll();
+});
 
 function renderClients(snapshot) {
   const body = el("client-rows");
