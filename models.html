@@ -4,37 +4,28 @@
 <meta charset="utf-8">
 <meta name="color-scheme" content="light dark">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>模型明细 · AI Token Monitor</title>
+<title>模型 · AI Token Monitor</title>
+<script src="/i18n.js"></script>
 <script src="/analytics.js"></script>
 <link rel="stylesheet" href="/style.css">
-
+<script src="/range.js" defer></script>
 <script src="/app.js" defer></script>
 </head>
-<body>
-<main><nav aria-label="主要页面"><a class="brand" href="/" aria-label="AI Token Monitor 首页"><span aria-hidden="true"><i></i><i></i><i></i></span>AI Token Monitor</a><div class="links"><a href="/">总览</a><a href="/trends">趋势</a><a href="/activity">日历</a><a href="/models" aria-current="page">模型</a><span class="gap" aria-hidden="true"></span><a href="/sources">来源</a><a href="/pricing">价格</a><a href="/audit">核对</a></div><div class="appearance seg" role="group" aria-label="外观"><button data-mode="system" title="跟随系统" aria-label="跟随系统"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 4h18v13H3z M12 17v3 M8 20h8"/></svg></button><button data-mode="light" title="浅色" aria-label="浅色"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M17 12a5 5 0 1 1-10 0 5 5 0 1 1 10 0 M12 2v2 M12 20v2 M2 12h2 M20 12h2 M5 5l1.5 1.5 M17.5 17.5L19 19 M5 19l1.5-1.5 M17.5 6.5L19 5"/></svg></button><button data-mode="dark" title="深色" aria-label="深色"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20.5 15A9 9 0 0 1 9 3.5 9 9 0 1 0 20.5 15Z"/></svg></button></div></nav>
-<header class="mast">
-  <div><h1>模型明细</h1></div>
-  <div class="status" role="status"><span id="phase">正在连接</span><small id="stamp">等待首次采样</small></div>
-</header>
+<body data-range="all">
+<main>
+<nav aria-label="主要页面"><a class="brand" href="/" aria-label="AI Token Monitor 首页"><span aria-hidden="true"><i></i><i></i><i></i></span>AI Token Monitor</a><div class="links"><a href="/">总览</a><a href="/trends">趋势</a><a href="/activity">日历</a><a href="/models" aria-current="page">模型</a><a href="/projects">项目</a><span class="gap" aria-hidden="true"></span><a href="/sources">来源</a><a href="/pricing">价格</a><a href="/audit">核对</a></div><button type="button" id="language" aria-label="切换语言 Switch language"></button><div class="appearance seg" role="group" aria-label="外观"><button type="button" data-mode="system" title="跟随系统" aria-label="跟随系统"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 4h18v13H3z M12 17v3 M8 20h8"/></svg></button><button type="button" data-mode="light" title="浅色" aria-label="浅色"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M17 12a5 5 0 1 1-10 0 5 5 0 1 1 10 0 M12 2v2 M12 20v2 M2 12h2 M20 12h2 M5 5l1.5 1.5 M17.5 17.5L19 19 M5 19l1.5-1.5 M17.5 6.5L19 5"/></svg></button><button type="button" data-mode="dark" title="深色" aria-label="深色"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20.5 15A9 9 0 0 1 9 3.5 9 9 0 1 0 20.5 15Z"/></svg></button></div></nav>
+<header class="mast"><h1>模型明细</h1><div class="status" role="status"><span id="phase">正在连接</span><small id="stamp">等待首次采样</small></div></header>
 <p id="sample-notice" class="sample-notice" role="status" hidden></p>
-<section class="panel details">
-<div class="section-head">
-<div><h2>按模型汇总</h2><p class="quiet" id="model-count">累计用量与分项估价</p></div>
-<div class="controls">
-<label>统计日期<input id="model-date" type="date" aria-label="统计日期（留空查看累计）"></label><label>搜索模型<input id="model-search" type="search" placeholder="例如 GPT 或 Claude"></label>
+<div id="range" class="range page-range"></div>
+<section class="panel details"><div class="section-head"><div><h2>按模型汇总</h2><p class="quiet" id="model-count"></p></div>
+<div class="controls"><label>搜索模型<input id="model-search" type="search" placeholder="例如 GPT 或 Claude"></label>
 <label>模型范围<select id="scope"><option value="all">全部模型</option><option value="claude">Claude</option><option value="others">其他模型</option></select></label>
-<label>排序<select id="sort"><option value="total">累计用量</option><option value="read">缓存读取</option><option value="other">其余 tokens</option><option value="low">API 总估价</option></select></label>
-</div>
-</div>
-<div class="table-scroll" role="region" aria-label="模型用量和费用表" tabindex="0">
-<table>
+<label>排序<select id="sort"><option value="total">总用量</option><option value="read">缓存读取</option><option value="other">其余 tokens</option><option value="low">API 总估价</option></select></label></div></div>
+<div class="table-scroll" role="region" aria-label="模型用量和费用表" tabindex="0"><table>
 <thead><tr><th scope="col">模型</th><th scope="col">缓存读取</th><th scope="col">其余 tokens</th><th scope="col">缓存读取费用</th><th scope="col">其余费用</th><th scope="col">总估价</th><th scope="col">口径</th></tr></thead>
-<tbody id="models"><tr><td colspan="7">等待首次采样</td></tr></tbody>
-</table>
-</div>
-<p class="quiet note">色条长短表示用量或费用大小，浅色是缓存读取，深色是其余。其余 tokens 含未缓存输入、缓存写入和输出。估价按<a href="/pricing">当前参考费率</a>回算，未定价项未计入小计。DeepSeek 区间采用谷价与峰价。日志保留或压缩状态变化会影响本机可见累计值。</p>
-</section>
-
-<footer>仅本机 · UTC+8</footer></main>
+<tbody id="models"><tr><td colspan="7">等待首次采样</td></tr></tbody></table></div>
+<p class="quiet note">色条长短表示用量或费用大小，浅色是缓存读取，深色是其余。其余 tokens 含未缓存输入、缓存写入和输出。未定价项不计入费用。DeepSeek 区间是谷价到峰价。选「全部」时也包含没有时间的记录。</p></section>
+<footer>数据只在这台 Mac 上。费用是按 API 价格折算的估值，不是账单。</footer>
+</main>
 </body>
 </html>

@@ -5,6 +5,7 @@ import json, sys
 
 source=json.load(sys.stdin)
 fx=Decimal('6.68')
+VERSION='1.3.0'
 def rates(inp,read,output,write5=None,write60=None):
     inp,read,output=map(lambda n:Decimal(str(n)),(inp,read,output))
     return dict(input=inp,read=read,output=output,write5=Decimal(str(write5)) if write5 is not None else inp,
@@ -67,6 +68,19 @@ long_rates={'Claude Haiku 5.5':rates(.5,.05,2.5,.625,1)}
 for name in ('GPT-6.3 Astra','GPT-6.2 Astra','GPT-6.2 Sol','GPT-6.1 Sol','GPT-6 Astra'):
     long_rates[name]={key:value*(Decimal('1.5') if key=='output' else 2) for key,value in price[name].items()}
 
+# Announced price changes: model -> [(first day, rates)]. Usage before that day keeps the older price.
+# Records without a time use the price in the table above.
+changes={
+    'Gemini 3.8 Flash':[('2027-01-01',rates(1.5,.15,7.5))],
+    'Gemini 3.8 Flash Control':[('2027-01-01',rates(1.5,.15,7.5))],
+}
+def rate_at(model,tier,day=None):
+    if tier=='long' and model in long_rates:return long_rates[model]
+    rate=price[model]
+    for start,later in changes.get(model,()):
+        if day and day>=start:rate=later
+    return rate
+
 def rate_row(name,rate,label):
     url=None
     if name.startswith('GPT-') and rate:
@@ -85,107 +99,85 @@ def rate_row(name,rate,label):
     return dict(model=name,values=values,basis=label,peak=name in peak_models,url=url,
                 checked=CHECKED if url and name!='MiniMax M4' else None)
 
-def estimate_components(model,tier,usage):
-    rate=long_rates.get(model,price[model]) if tier=='long' else price[model]
+def estimate_components(model,tier,usage,day=None):
+    rate=rate_at(model,tier,day)
     cache=rate['read']*usage['read']/1000000
     other=sum(rate[k]*usage[k] for k in ('input','output','write5','write60'))/1000000
     return cache,other
 
+# One pass over every hour, model, project and client. All totals below come from these numbers.
+use={row['model']:Counter() for row in source['rows']}
+cost={row['model']:[Decimal(0),Decimal(0)] for row in source['rows']}
+cells={}; hours=sorted(source['hourly'])
+def index(names):
+    found={}
+    return found,lambda name:found.setdefault(name,len(found))
+models,model_index=index('model'); projects,project_index=index('project'); clients,client_index=index('client')
+for at,groups in [*((i,source['hourly'][hour]) for i,hour in enumerate(hours)),(-1,source['loose'])]:
+    day=hours[at][:10] if at>=0 else None
+    for model,tier,project,client,usage in groups:
+        use[model].update(usage)
+        read_usd=other_usd=Decimal(0); unpriced=usage['total']
+        if model in price:
+            read_usd,other_usd=estimate_components(model,tier,usage,day)
+            unpriced=usage['adjustment']
+            cost[model][0]+=read_usd; cost[model][1]+=other_usd
+        cell=cells.setdefault((at,model_index(model),project_index(project or ''),client_index(client)),[0,0,Decimal(0),Decimal(0),0])
+        for i,value in enumerate((usage['read'],usage['total']-usage['read'],read_usd,other_usd,unpriced)):cell[i]+=value
+
 rows=[]
-read_cost=Decimal(0);other_cost=Decimal(0); read_high=Decimal(0);other_high=Decimal(0);high_cost=Decimal(0)
 for row in source['rows']:
-    model=row['model']
-    has_data = bool(row['components'])
-    use=Counter()
-    for u in row['components'].values():
-        use.update(u)
-    displayed={'model': model,'read':use['read'],'other':use['total']-use['read'],'total':use['total'],'low':None,'high':None,'basis':refs.get(model,'标准价'),'hasData':has_data,
-               # Tokens logged only as a total. They count as usage and are never priced.
-               'undetailed':use['adjustment']}
-    detailed=use['total']-use['adjustment']
-    if has_data and model in price and (detailed or not use['adjustment']):
-        cache=Decimal(0); other=Decimal(0)
-        for tier,u in row['components'].items():
-            reading,remaining=estimate_components(model,tier,u)
-            cache+=reading
-            other+=remaining
-        low=cache+other
-        high=2*low if displayed['basis']=='峰谷价' else low
-        displayed.update(low=float(low),high=float(high))
-        read_cost+=cache;other_cost+=other;high_cost+=high
-        multiplier=2 if displayed['basis']=='峰谷价' else 1
-        displayed.update(readLow=float(cache),readHigh=float(cache*multiplier),
-                         otherLow=float(other),otherHigh=float(other*multiplier))
-        read_high+=cache*multiplier;other_high+=other*multiplier
-    else: displayed['basis']='暂无记录' if not has_data else '无明细 · 未定价' if use['adjustment'] and not detailed else '未定价'
-    rows.append(displayed)
+    model=row['model']; u=use[model]
+    peak=2 if refs.get(model)=='峰谷价' else 1
+    # Tokens logged only as a total count as usage and are never priced.
+    shown={'model':model,'read':u['read'],'other':u['total']-u['read'],'total':u['total'],'low':None,'high':None,
+           'basis':refs.get(model,'标准价'),'hasData':bool(u),'undetailed':u['adjustment']}
+    detailed=u['total']-u['adjustment']
+    if u and model in price and (detailed or not u['adjustment']):
+        cache,other=cost[model]
+        shown.update(low=float(cache+other),high=float((cache+other)*peak),readLow=float(cache),readHigh=float(cache*peak),
+                     otherLow=float(other),otherHigh=float(other*peak))
+    else:
+        shown['basis']='暂无记录' if not u else '无明细 · 未定价' if u['adjustment'] and not detailed else '未定价'
+    rows.append(shown)
 total=sum(r['total'] for r in rows)
-coverage=sum(r['total']-r['undetailed'] for r in rows if r['low'] is not None)/total if total else None
-report=dict(stamp=source['stamp'],rows=rows,read=sum(r['read'] for r in rows),other=sum(r['other'] for r in rows),
-    total=sum(r['total'] for r in rows),low=float(read_cost+other_cost),high=float(high_cost),readCost=float(read_cost),otherCost=float(other_cost),
-    readHigh=float(read_high),otherHigh=float(other_high),covered=sum(r['low'] is not None for r in rows),coverage=coverage,
-    undetailed=sum(r['undetailed'] for r in rows),version='1.2.0')
+priced=[r for r in rows if r['low'] is not None]
+add=lambda key:sum(r[key] for r in priced)
+report=dict(version=VERSION,stamp=source['stamp'],cutoff=source['cutoff'],zone=source['zone'],rows=rows,
+    read=sum(r['read'] for r in rows),other=sum(r['other'] for r in rows),total=total,
+    low=add('low'),high=add('high'),readCost=add('readLow'),otherCost=add('otherLow'),readHigh=add('readHigh'),otherHigh=add('otherHigh'),
+    covered=len(priced),coverage=sum(r['total']-r['undetailed'] for r in priced)/total if total else None,
+    undetailed=sum(r['undetailed'] for r in rows),undated=source['undated'],checked=CHECKED)
 
 report['rates']=[]
 for name in sorted(set(price) | {r['model'] for r in rows},key=lambda m:(m not in price,m)):
     label=refs.get(name,'标准价' if name.startswith(('GPT-','Claude ')) or name in OFFICIAL_GEMINI else '原参考价')
     report['rates'].append(rate_row(name,price.get(name),label if name in price else '未定价'))
     if name in long_rates:
-        threshold='100K' if name.startswith('Claude') else '272K'
         item=rate_row(name,long_rates[name],'长上下文')
-        item['model']+=' · 输入 > '+threshold
+        item['over']='100K' if name.startswith('Claude') else '272K'
         report['rates'].append(item)
-report.update({key: source[key] for key in ('excluded','codex','codexFiles','clients','skipped','probes','via','detected')})
-def add_point(point, read, other, read_usd, other_usd, unpriced):
-    point[0] += read
-    point[1] += other
-    point[2] += read_usd
-    point[3] += other_usd
-    point[4] += unpriced
+    for start,later in changes.get(name,()):
+        report['rates'].append({**rate_row(name,later,label),'since':start})
+report.update({key:source[key] for key in ('codex','codexFiles','clients','skipped','probes','via','detected','kept','audit')})
 
-def blank_point():
-    return [0, 0, Decimal(0), Decimal(0), 0]
-
-def encode_point(point):
-    read, other, read_usd, other_usd, unpriced = point
-    return [read, other, float(read_usd), float(other_usd), unpriced]
-
-report['series'] = {}
-report['modelSeries'] = {row['model']: {} for row in rows}
-dated_by_model = Counter()
-for hour, groups in source['hourly'].items():
-    all_models = blank_point()
-    for model, tier, usage in groups:
-        read = usage['read']
-        other = usage['total'] - read
-        read_usd, other_usd, unpriced = Decimal(0), Decimal(0), 0
-        if model in price:
-            read_usd, other_usd = estimate_components(model, tier, usage)
-            unpriced = usage['adjustment']
-        else:
-            unpriced = usage['total']
-        model_point = report['modelSeries'][model].setdefault(hour, blank_point())
-        add_point(model_point, read, other, read_usd, other_usd, unpriced)
-        add_point(all_models, read, other, read_usd, other_usd, unpriced)
-        dated_by_model[model] += usage['total']
-    report['series'][hour] = encode_point(all_models)
-report['modelSeries'] = {
-    model: {hour: encode_point(point) for hour, point in hours.items()}
-    for model, hours in report['modelSeries'].items()
-}
-report['modelUndated'] = {row['model']: row['total'] - dated_by_model[row['model']] for row in rows}
-report['undated'] = source['undated']
-report['cutoff'] = source['cutoff']
-report['periods'] = {}
-for interval, sides in source['periods'].items():
-    report['periods'][interval] = []
+plain=lambda cell:[cell[0],cell[1],round(float(cell[2]),6),round(float(cell[3]),6),cell[4]]
+report['cube']=dict(hours=hours,models=list(models),projects=list(projects),clients=list(clients),
+    facts=[[*key,*plain(cell)] for key,cell in cells.items()])
+series={}
+for (at,*_),cell in cells.items():
+    if at<0:continue
+    point=series.setdefault(hours[at],[0,0,Decimal(0),Decimal(0),0])
+    for i,value in enumerate(cell):point[i]+=value
+report['series']={hour:plain(point) for hour,point in series.items()}
+report['periods']={}
+for interval,sides in source['periods'].items():
+    report['periods'][interval]=[]
     for side in sides:
-        models = {}
-        for model, tier, usage in side:
-            point = models.setdefault(model, blank_point())
-            read = usage['read']
-            cost = estimate_components(model,tier,usage) if model in price else (0,0)
-            add_point(point, read, usage['total']-read, *cost, usage['adjustment'] if model in price else usage['total'])
-        report['periods'][interval].append({m:encode_point(p) for m,p in models.items()})
-report['audit'] = source['audit']
-print(json.dumps(report, ensure_ascii=False))
+        found={}
+        for model,tier,day,usage in side:
+            point=found.setdefault(model,[0,0,Decimal(0),Decimal(0),0])
+            spent=estimate_components(model,tier,usage,day) if model in price else (0,0)
+            for i,value in enumerate((usage['read'],usage['total']-usage['read'],*spent,usage['adjustment'] if model in price else usage['total'])):point[i]+=value
+        report['periods'][interval].append({m:plain(p) for m,p in found.items()})
+print(json.dumps(report,ensure_ascii=False))

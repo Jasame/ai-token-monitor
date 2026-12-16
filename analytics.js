@@ -1,11 +1,47 @@
 "use strict";
+const el = id => document.getElementById(id);
+const locale = LANG === "en" ? "en-US" : "zh-CN";
+const number = new Intl.NumberFormat("en-US");
+const dollars = new Intl.NumberFormat("en-US", {style:"currency", currency:"USD"});
+const pct = new Intl.NumberFormat("en-US", {style:"percent", maximumFractionDigits:2});
+const whole = new Intl.NumberFormat("en-US", {style:"percent", maximumFractionDigits:0});
 const calm = matchMedia("(prefers-reduced-motion: reduce)");
-const whole = new Intl.NumberFormat("zh-CN", {style:"percent", maximumFractionDigits:0});
 const ease = t => 1 - (1 - t) ** 4;
+const sizes = LANG === "en" ? [[1e9," B"],[1e6," M"],[1e3," K"]] : [[1e8," 亿"],[1e4," 万"]];
 function compact(n) {
-  const [size,unit] = n >= 1e8 ? [1e8," 亿"] : n >= 1e4 ? [1e4," 万"] : [1,""];
+  const [size,unit] = sizes.find(([least]) => n >= least) || [1,""];
   const v = n / size;
-  return (size === 1 ? number.format(Math.round(v)) : v >= 100 ? number.format(Math.round(v)) : v.toFixed(v >= 10 ? 1 : 2)) + unit;
+  return (size === 1 || v >= 100 ? number.format(Math.round(v)) : v.toFixed(v >= 10 ? 1 : 2)) + unit;
+}
+function money(low, high = low) {
+  if (low == null) return "—";
+  const display = amount => amount > 0 && amount < 0.01 ? "< $0.01" : dollars.format(amount);
+  return display(low) === display(high) ? display(low) : display(low) + "–" + display(high);
+}
+/* Large numbers turn like a counter. Screen readers get the plain text. */
+function odometer(node, text) {
+  if (node.dataset.text === text) return;
+  node.dataset.text = text;
+  let [plain, face] = node.children;
+  if (!face) {
+    plain = part("span","hide"); face = part("span","odo"); face.setAttribute("aria-hidden","true");
+    node.replaceChildren(plain, face);
+  }
+  plain.textContent = text;
+  const chars = [...text], have = [...face.children], list = [];
+  /* Match from the right, so the last digit stays the last digit. */
+  for (let i = 1; i <= chars.length; i++) {
+    const c = chars[chars.length - i], digit = c >= "0" && c <= "9";
+    let cell = have[have.length - i];
+    if (!cell || cell.classList.contains("digit") !== digit) {
+      cell = part("span", digit ? "digit" : "sign");
+      if (digit) { const reel = part("i",""); for (let n = 0; n < 10; n++) reel.append(part("b","",String(n))); cell.append(reel); reel.getBoundingClientRect(); }
+    }
+    if (digit) { const reel = cell.firstChild; reel.style.transitionDelay = Math.min(i, 8) * 35 + "ms"; requestAnimationFrame(() => { reel.style.transform = "translateY(" + c * -10 + "%)"; }); }
+    else cell.textContent = c;
+    list.unshift(cell);
+  }
+  if (list.length !== have.length || list.some((n,i) => n !== have[i])) face.replaceChildren(...list);
 }
 /* Count a number up or down to its new value. */
 const rolling = new WeakMap();
@@ -52,58 +88,10 @@ function siteLink(path, values, label) {
   link.textContent = label;
   return link;
 }
-function coverageText(total,undated,unpriced) {
-  const dated = total-undated;
-  return "累计可定位日期 "+number.format(dated)+" tokens"+(total ? "（"+pct.format(dated/total)+"）" : "")+
-    " · 仅计入累计 "+number.format(undated)+" tokens · 所选区间未定价 "+number.format(unpriced)+" tokens";
+function coverageText(snapshot,undated,unpriced) {
+  return (undated ? t("另有 {0} tokens 没有时间，只计入累计。", number.format(undated)) : "") +
+    (unpriced ? t("所选时间里 {0} tokens 未定价。", number.format(unpriced)) : "");
 }
-function dayRows(snapshot,date) {
-  return snapshot.rows.map(row=>{
-    const points = Object.entries(snapshot.modelSeries[row.model]).filter(([hour])=>hour.startsWith(date+"T"));
-    const sums = points.reduce((s,[,p])=>s.map((v,i)=>v+p[i]),[0,0,0,0,0]);
-    const [read,other,cache,rest] = sums;
-    const priced = points.length>0 && row.low!=null && (!sums[4] || read+other>sums[4]);
-    const multiplier = row.basis==="峰谷价" ? 2 : 1;
-    return {...row,read,other,total:read+other,hasData:points.length>0,
-      undetailed:row.low!=null?sums[4]:0,
-      readLow:priced?cache:null,readHigh:priced?cache*multiplier:null,
-      otherLow:priced?rest:null,otherHigh:priced?rest*multiplier:null,
-      low:priced?cache+rest:null,high:priced?(cache+rest)*multiplier:null,
-      basis:!points.length?"当天无记录":row.low!=null&&!priced?"无明细 · 未定价":row.basis};
-  });
-}
-function renderChange(snapshot,range,names) {
-  const section = el("period-change");
-  if (!snapshot.periods?.[range]) return;
-  const [now,prior] = snapshot.periods[range];
-  const models = snapshot.rows.filter(r=>!names.length || names.includes(r.model));
-  const empty = [0,0,0,0,0];
-  const rows = models.map(row=>{
-    const a = now[row.model] || empty, b = prior[row.model] || empty;
-    return {name:row.model,priced:row.low!=null,active:a!==empty||b!==empty,
-      current:a[2]+a[3],prior:b[2]+b[3],cache:a[2]-b[2],rest:a[3]-b[3],unpriced:a[4],oldUnpriced:b[4]};
-  }).filter(r=>r.active).sort((a,b)=>Math.abs(b.cache+b.rest)-Math.abs(a.cache+a.rest));
-  const sum = key=>rows.reduce((v,r)=>v+r[key],0);
-  const signed = v=>(v>0?"+":v<0?"−":"")+money(Math.abs(v),Math.abs(v));
-  const currentUSD = sum("current"), priorUSD = sum("prior");
-  const cutoff = new Date(snapshot.cutoff);
-  const days = range==="today"?1:Number(range);
-  const dateLabel = offset=>new Date(+cutoff+8*3600000-offset*86400000).toISOString().slice(0,10);
-  const clock = new Intl.DateTimeFormat("en-GB",{timeZone:"Etc/GMT-8",hour:"2-digit",minute:"2-digit",second:"2-digit"}).format(cutoff);
-  el("period-bounds").textContent = dateLabel(days-1)+" 至 "+dateLabel(0)+"，对比 "+dateLabel(2*days-1)+" 至 "+dateLabel(days)+"，两期均截至末日 "+clock+"。仅精确到小时的记录在末个未满小时内不参与环比。";
-  const valued = rows.some(r=>r.priced);
-  el("period-summary").textContent = valued ? "本期 "+money(currentUSD,currentUSD)+" · 上期 "+money(priorUSD,priorUSD)+" · 差额 "+signed(currentUSD-priorUSD)+(priorUSD?"（"+pct.format((currentUSD-priorUSD)/priorUSD)+"）":"（上期为零）") : "所选范围暂无可估价记录";
-  el("period-unpriced").textContent = "未定价用量 · 本期 "+number.format(sum("unpriced"))+" tokens · 上期 "+number.format(sum("oldUnpriced"))+" tokens";
-  const body = section.querySelector("tbody");
-  body.replaceChildren(...rows.map(r=>{
-    const tr = document.createElement("tr");
-    for(const value of [r.name,...[r.current,r.prior].map(v=>r.priced?money(v,v):"—"),...[r.cache,r.rest,r.cache+r.rest].map(v=>r.priced?signed(v):"—")]){
-      const cell = document.createElement("td"); cell.textContent=value; tr.append(cell);
-    }
-    return tr;
-  }));
-}
-
 const preference = matchMedia("(prefers-color-scheme: dark)");
 function applyAppearance(mode) {
   if (!["light","dark","system"].includes(mode)) mode="system";
@@ -126,6 +114,8 @@ window.addEventListener("storage",event=>{
 });
 window.addEventListener("pageshow",loadAppearance);
 document.addEventListener("DOMContentLoaded",()=>{
+  const language = el("language");
+  if (language) { language.textContent = LANG === "en" ? "中" : "EN"; language.onclick = () => switchLanguage(LANG === "en" ? "zh" : "en"); }
   applyAppearance(document.documentElement.dataset.mode);
   for(const button of document.querySelectorAll("button[data-mode]")){
     button.onclick=()=>{
@@ -179,74 +169,17 @@ function renderClientMix(clients,total) {
     return item;
   }));
 }
-function renderLeaders(container,items,cost) {
-  const top=items.filter(([,value])=>value>0).sort((a,b)=>b[1]-a[1]).slice(0,3);
-  container.replaceChildren();
-  if(!top.length) return;
-  container.append(part("h3","",cost?"当天费用排行 · 谷价":"当天用量排行"));
-  for(const [model,value] of top){
-    const row=part("div","leader");
-    row.append(siteLink("/trends",{model,range:"30"},model),meterBar(value/top[0][1],model,"rate"),
-      part("span","",cost?money(value,value):number.format(value)));
-    container.append(row);
-  }
-}
 function renderDelta(entries) {
   const container=el("audit-chart");
   const changes=entries.map(([name,m])=>[name,m.read+m.other]).filter(([,n])=>n!==0)
     .sort((a,b)=>Math.abs(b[1])-Math.abs(a[1])).slice(0,6);
   container.replaceChildren();
   if(!changes.length) return;
-  container.append(part("h3","","净变化最大的模型 · tokens"));
+  container.append(part("h3","",t("净变化最大的模型 · tokens")));
   for (const [name,value] of changes) {
     const row=part("div","leader");
     const bar=meterBar(Math.abs(value/changes[0][1])/2,name,"delta "+(value<0?"negative":"positive"));
     row.append(part("span","",name),bar,part("strong","",changeCount(value)));
     container.append(row);
   }
-}
-
-function renderRhythm(snapshot,range,names) {
-  const grid=el("rhythm");
-  const offset=Number(el("rhythm-metric").value);
-  const end=Date.parse(snapshot.stamp.slice(0,10)+"T00:00:00Z");
-  const series=names.length?names.map(n=>snapshot.modelSeries[n]):[snapshot.series];
-  const length=range==="today"?1:Number(range);
-  const dates=Array.from({length},(_,i)=>new Date(end-(length-i-1)*86400000).toISOString().slice(0,10));
-  const cells=dates.flatMap(date=>Array.from({length:24},(_,i)=>{
-    const hour=String(i).padStart(2,"0");
-    const key=date+"T"+hour+"+08:00";
-    const points=series.map(s=>s[key]).filter(Boolean);
-    const values=points.reduce((s,p)=>s.map((v,j)=>v+p[j]),[0,0,0,0,0]);
-    const future=date===snapshot.stamp.slice(0,10) && hour>snapshot.stamp.slice(11,13);
-    const unknown=offset && values[4]>0 && values[4]===values[0]+values[1];
-    const amount=values[offset]+values[offset+1];
-    const fmt=n=>offset?money(n,n):number.format(n);
-    const note=future?"尚未到达":!points.length?"无记录":unknown?"未定价":
-      "缓存 "+fmt(values[offset])+" · 其余 "+fmt(values[offset+1])+(offset?"":" tokens")+
-      (offset&&values[4]?" · 未定价 "+number.format(values[4])+" tokens":"");
-    return {date,hour,amount,future,label:date.slice(5)+" "+hour+":00 · "+note};
-  }));
-  const peak=cells.reduce((best,c)=>c.amount>best.amount?c:best);
-  const detail=el("rhythm-detail");
-  detail.textContent=peak.amount?"峰值 "+peak.label:"本区间暂无正值";
-  const fragment=document.createDocumentFragment();
-  fragment.append(part("span","",""));
-  for(let i=0;i<24;i++) fragment.append(part("span","",i%3===0?String(i).padStart(2,"0"):""));
-  for(const cell of cells){
-    if(cell.hour==="00") fragment.append(part("span","",cell.date.slice(5)));
-    const tile=part("button","tile");
-    tile.type="button";
-    tile.disabled=cell.future;
-    tile.setAttribute("aria-label",cell.label);
-    tile.title=cell.label;
-    tile.style.animationDelay=(Number(cell.hour)*14+dates.indexOf(cell.date)*8)+"ms";
-    if(cell.amount>0) tile.dataset.level=String(Math.ceil(Math.sqrt(cell.amount/peak.amount)*5));
-    tile.onmouseenter=tile.onfocus=tile.onclick=()=>detail.textContent=cell.label;
-    fragment.append(tile);
-  }
-  grid.replaceChildren(fragment);
-  const about=[range,offset,...names].join();
-  grid.classList.toggle("enter",grid.dataset.about!==about);
-  grid.dataset.about=about;
 }

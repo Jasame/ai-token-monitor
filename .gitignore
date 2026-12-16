@@ -9,3 +9,7 @@ __pycache__/
 *.zstd
 .env*
 .venv/
+settings.json
+settings.part
+menubar
+*.damaged-*

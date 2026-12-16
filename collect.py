@@ -1,14 +1,22 @@
 from pathlib import Path
-import hashlib
-import json,re,collections,sqlite3,subprocess,datetime,zoneinfo,os
+import functools,json,re,collections,sqlite3,datetime,zoneinfo,os
 from contextlib import closing
 from names import display
-h=Path.home(); tz=zoneinfo.ZoneInfo('Etc/GMT-8')
+from logs import Store,parser,BAD
+h=Path.home()
+def local_zone():
+    """The zone of this Mac. Days and hours follow its clock."""
+    for name in (os.environ.get('MONITOR_TZ'),os.path.realpath('/etc/localtime').partition('zoneinfo/')[2]):
+        try:
+            if name:return zoneinfo.ZoneInfo(name)
+        except (ValueError,OSError,zoneinfo.ZoneInfoNotFoundError):pass
+    return datetime.timezone(datetime.datetime.now().astimezone().utcoffset())
+tz=local_zone()
+store=Store()
 scope=[]
-skipped=collections.Counter()
+skipped=store.skipped
 probes=[]
 via=collections.Counter()
-BAD=(ValueError,TypeError,AttributeError,KeyError,IndexError,OverflowError)
 
 def num(value):
     """Read one logged counter. Anything that is not a finite number counts as missing."""
@@ -32,19 +40,21 @@ def tree(root,*suffixes):
         dirs.sort()
         for name in sorted(names):
             if name.endswith(suffixes):yield Path(folder,name)
-def lines(p):
-    """Yield raw lines of a plain or zstd file. Keep what could be read if the file fails."""
-    try:
-        if p.suffix in ('.zst','.zstd'):
-            with subprocess.Popen(['zstd','-dc','--',str(p)],stdout=subprocess.PIPE,stderr=subprocess.DEVNULL) as proc:
-                yield from proc.stdout
-                if proc.wait():skipped['files']+=1
-        else:
-            with p.open('rb') as f:yield from f
-    except FileNotFoundError:
-        if p.exists():skipped['zstd']+=1
-    except OSError:
-        skipped['files']+=1
+@functools.lru_cache(maxsize=None)
+def project_of(cwd):
+    """The folder a session started in. Worktrees belong to their repository."""
+    if not isinstance(cwd,str) or not cwd.startswith('/'):return None
+    cwd=re.sub(r'/\.claude/worktrees/[^/]+.*','',cwd.rstrip('/') or '/')
+    match=re.fullmatch(r'.*/\.codex/worktrees/[^/]+/([^/]+).*',cwd)
+    if match:return '~/.codex/worktrees/'+match[1]
+    home=str(h)
+    # A subfolder of a repository counts as the repository, as long as it still exists.
+    for folder in (cwd,*map(str,Path(cwd).parents)):
+        if folder in (home,'/'):break
+        if os.path.exists(folder+'/.git'):
+            cwd=folder
+            break
+    return '~'+cwd[len(home):] if cwd==home or cwd.startswith(home+'/') else cwd
 def env_paths(name):
     return [Path(v.strip()).expanduser() for v in os.environ.get(name,'').split(',') if v.strip()]
 def t3_homes():
@@ -61,7 +71,7 @@ def t3_homes():
         try:visit(json.loads((root/'userdata/settings.json').read_bytes()))
         except (OSError,ValueError,RecursionError):pass
     return found
-totals=collections.defaultdict(collections.Counter)
+loose=collections.defaultdict(collections.Counter)
 sources=collections.defaultdict(collections.Counter)
 client_models=collections.defaultdict(lambda: collections.defaultdict(collections.Counter))
 client_paths=collections.defaultdict(set)
@@ -79,7 +89,10 @@ for days in (1, 7, 30):
 periods = collections.defaultdict(lambda: collections.defaultdict(collections.Counter))
 files = collections.defaultdict(lambda: collections.defaultdict(collections.Counter))
 digests = {}
+projects = set()
+kept = collections.Counter()
 
+@functools.lru_cache(maxsize=None)
 def moment_of(stamp):
     if isinstance(stamp, (int, float)):
         if stamp <= 0:
@@ -102,11 +115,12 @@ def moment_of(stamp):
         return None
     return moment
 
+@functools.lru_cache(maxsize=None)
 def usage_hour(stamp):
     moment = moment_of(stamp)
     return moment.isoformat(timespec='hours') if moment else None
 
-def add(source,model,inp,cache,wr5,wr60,out,tu=None,stamp=None, tier='', *, path, signed=False):
+def add(source,model,inp,cache,wr5,wr60,out,tu=None,stamp=None, tier='', *, path, signed=False, project=None, live=True):
     model = display(model) or source+" · 未标明模型"
     inp,cache,wr5,wr60,out=map(num,(inp,cache,wr5,wr60,out))
     parts=inp+cache+wr5+wr60+out
@@ -122,12 +136,12 @@ def add(source,model,inp,cache,wr5,wr60,out,tu=None,stamp=None, tier='', *, path
             return
         target.add(model)
         scope.append({'model':model})
-    k=(model,tier)
     u=dict(input=inp,read=cache,write5=wr5,write60=wr60,output=out,adjustment=tu-inp-cache-wr5-wr60-out,total=tu)
+    if not live:kept.update(tokens=tu)
     client = source.split()[0] if source.startswith(('OpenCode ', 'WorkBuddy ')) else source
     client_paths[client].add(path)
     client_models[client][model].update(u)
-    totals[k].update(u)
+    k=(model,tier,project,client)
     sources[client].update(u)
     if model in target:
         counts = files[path][model]
@@ -138,8 +152,9 @@ def add(source,model,inp,cache,wr5,wr60,out,tu=None,stamp=None, tier='', *, path
         if hour is None:
             global undated
             undated+=tu
+            loose[k].update(u)
         else:
-            hourly[hour][k].update(u)
+            hourly[hour[:13]][k].update(u)
             moment = moment_of(stamp)
             hour_only = stamp == hour
             for interval, bounds in windows.items():
@@ -147,33 +162,9 @@ def add(source,model,inp,cache,wr5,wr60,out,tu=None,stamp=None, tier='', *, path
                     if start <= moment <= end:
                         if hour_only and moment.replace(minute=0) == end.replace(minute=0,second=0,microsecond=0):
                             continue
-                        periods[(interval,side)][k].update(u)
+                        periods[(interval,side)][(model,tier,hour[:10])].update(u)
 def readonly(p):
     return sqlite3.connect(p.as_uri()+'?mode=ro'+('' if p.with_name(p.name+'-shm').is_file() else '&immutable=1'),uri=True)
-def walk(root,needle,suffix='.jsonl'):
-    for p in tree(root,suffix):
-        for b in lines(p):
-            if not any(n in b for n in needle): continue
-            try:d=json.loads(b)
-            except (ValueError,RecursionError):
-                # An unfinished last line is normal while a client is writing.
-                if b.endswith(b'\n'):skipped['records']+=1
-                continue
-            if isinstance(d,dict):yield p,d
-def walk_codex(roots, needle):
-    for p in [p for suffix in ('.jsonl','.jsonl.zst') for root in roots for p in tree(root,suffix)]:
-        digest = hashlib.sha256()
-        files[p]
-        for b in lines(p):
-            digest.update(b)
-            if not any(n in b for n in needle):
-                continue
-            try:d=json.loads(b)
-            except (ValueError,RecursionError):
-                if b.endswith(b'\n'):skipped['records']+=1
-                continue
-            if isinstance(d,dict):yield p,d
-        digests[p] = digest.hexdigest()
 def haiku_tier(model,prompt):
     return 'long' if display(model)=='Claude Haiku 5.5' and prompt>100000 else ''
 # Claude Code keeps transcripts below <config folder>/projects. The folder can be moved with
@@ -189,55 +180,78 @@ for root in desktop:
         if os.path.basename(folder)=='.claude':
             if 'projects' in dirs:claude_roots.append((label,Path(folder,'projects')))
             dirs[:]=[]
+@parser()
+def claude_line(d,state):
+    if 'cwd' not in state and isinstance(d.get('cwd'),str):state['cwd']=d['cwd']
+    if d.get('type')!='assistant':return None
+    m=d.get('message') or {}; u=m.get('usage'); model=m.get('model')
+    if not isinstance(u,dict) or model in ('<synthetic>','synthetic'):return None
+    key=[m.get('id'),d.get('requestId')] if m.get('id') and d.get('requestId') else m.get('id') or d.get('requestId') or d.get('uuid')
+    if not key:return None
+    v=[num(u.get(k)) for k in ('input_tokens','cache_read_input_tokens','cache_creation_input_tokens','output_tokens')]
+    made=u.get('cache_creation')
+    return [key,v,model,num(made.get('ephemeral_1h_input_tokens')) if isinstance(made,dict) else 0,
+            d.get('timestamp') if isinstance(d.get('timestamp'),str) else None,d.get('entrypoint')]
+def claude_fold(events,into=None,extra=()):
+    """A streamed message is logged several times. Keep the largest count and the earliest time."""
+    best={} if into is None else into
+    for event in events:
+        key,v,model,long_write,stamp,entry=event[:6]
+        name=tuple(key) if isinstance(key,list) else key
+        old=best.get(name)
+        if old:
+            stamp=min(filter(None,(old[4],stamp)),default=None)
+            if sum(old[1])>=sum(v):
+                old[4]=stamp
+                continue
+        best[name]=[key,v,model,long_write,stamp,entry,*extra]
+    return list(best.values()) if into is None else best
+def entries(kind,pairs,*args,**options):
+    """Existing files first, then files that are gone. The first copy of a record is the one that counts."""
+    seen_paths=[]
+    for client,p in pairs:
+        seen_paths.append(p)
+        entry=store.file(kind,client,p,*args,**options)
+        if entry:yield entry
+    for entry in store.gone(kind,seen_paths):
+        kept.update(files=1)
+        yield entry
 claude={}
-for client,root in claude_roots:
-    for p,d in walk(root,(b'"input_tokens"',b'"output_tokens"')):
-        if d.get('type')!='assistant':continue
-        try:
-            m=d.get('message') or {}; u=m.get('usage'); model=m.get('model')
-            if not isinstance(u,dict) or model in ('<synthetic>','synthetic'):continue
-            key=(m.get('id'),d.get('requestId')) if m.get('id') and d.get('requestId') else m.get('id') or d.get('requestId') or d.get('uuid')
-            if not key:continue
-            v=tuple(num(u.get(k)) for k in ('input_tokens','cache_read_input_tokens','cache_creation_input_tokens','output_tokens'))
-            previous=claude.get(key)
-            stamp=d.get('timestamp') if isinstance(d.get('timestamp'),str) else None
-            if previous:
-                stamp=min(filter(None, (previous[4], stamp)), default=None)
-                if sum(previous[0])>=sum(v):
-                    claude[key]=(*previous[:4], stamp, *previous[5:])
-                    continue
-            claude[key]=v,model,u.get('cache_creation'),p,stamp,client,d.get('entrypoint')
-        except BAD:skipped['records']+=1
+for e in entries('claude',[(client,p) for client,root in claude_roots for p in tree(root,'.jsonl')],
+                 (b'"input_tokens"',b'"output_tokens"'),claude_line,claude_fold):
+    claude_fold(e.events,claude,(e.path,e.client,project_of(e.project) if e.client=='Claude Code' else None,e.live))
 logged=collections.defaultdict(list)
-for (inp,read,write,out),model,details,p,stamp,client,entry in claude.values():
-    wr60=min(write,num(details.get('ephemeral_1h_input_tokens')) if isinstance(details,dict) else 0)
-    add(client,model,inp,read,write-wr60,wr60,out,stamp=stamp,tier=haiku_tier(model,inp+read+write),path=p)
+for _,(inp,read,write,out),model,wr60,stamp,entry,p,client,project,live in claude.values():
+    wr60=min(write,wr60)
+    add(client,model,inp,read,write-wr60,wr60,out,stamp=stamp,tier=haiku_tier(model,inp+read+write),path=p,project=project,live=live)
     if entry=='t3-code':via['Claude Code']+=inp+read+write+out
     logged[(display(model),inp,read,write,out)].append(moment_of(stamp))
 desktop_seen=set()
-for root in desktop:
-    for p,d in walk(root,(b'"inputTokens"',),'.ndjson'):
-        if not isinstance(d.get('models'),dict) or not d['models']:
-            continue
-        key=(p.name,d.get('ts'),json.dumps(d['models'],sort_keys=True))
+@parser()
+def ledger_line(d,state):
+    return [d.get('ts'),d['models']] if isinstance(d.get('models'),dict) and d['models'] else None
+for e in entries('ledger',[('Claude Desktop 3p' if root.parent.name=='Claude-3p' else 'Claude Desktop',p) for root in desktop for p in tree(root,'.ndjson')],
+                 (b'"inputTokens"',),ledger_line):
+    for ts,models in e.events:
+        key=(e.path.name,str(ts),json.dumps(models,sort_keys=True))
         if key in desktop_seen:
             continue
         desktop_seen.add(key)
-        for model,u in d['models'].items():
+        for model,u in models.items():
             if not isinstance(u,dict):
                 skipped['records']+=1
                 continue
             inp,read,write,out=[num(u.get(k)) for k in ('inputTokens','cacheReadTokens','cacheWriteTokens','outputTokens')]
             # The ledger and a transcript can describe the same request. Count it once.
             same=logged.get((display(model),inp,read,write,out),[])
-            moment=moment_of(d.get('ts'))
+            moment=moment_of(ts) if isinstance(ts,(str,int,float)) else None
             twin=next((i for i,t in enumerate(same) if t and moment and abs((t-moment).total_seconds())<=30),None)
             if twin is not None:
                 same.pop(twin)
                 continue
             wr60=min(write,num(u.get('cacheWrite1hTokens')))
-            add('Claude Desktop 3p' if root.parent.name=='Claude-3p' else 'Claude Desktop',model,inp,read,write-wr60,wr60,out,
-                stamp=d.get('ts'),tier=haiku_tier(model,inp+read+write),path=p)
+            add(e.client,model,inp,read,write-wr60,wr60,out,
+                stamp=ts if moment else None,tier=haiku_tier(model,inp+read+write),path=e.path,live=e.live)
 for client,root in claude_roots:
     if client=='Claude Code':probes.append([client,short(root),sum(1 for _ in tree(root,'.jsonl'))])
 if not any(c=='Claude Code' for c,_ in claude_roots):probes.append(['Claude Code','.claude/projects',None])
@@ -246,44 +260,56 @@ for root in desktop:
     probes.append(['Claude Desktop',short(root),sum(1 for r in nested for _ in tree(r,'.jsonl'))+sum(1 for _ in tree(root,'.ndjson')) if root.is_dir() else None])
 
 fields=('input_tokens','cached_input_tokens','cache_write_input_tokens','output_tokens','total_tokens')
-model=None; prev={}; seen=set(); from_t3=False
+seen=set()
 codex_homes=[*env_paths('CODEX_HOME'),h/'.codex',*sorted(h.glob('.codex[-_.]*')),*t3_homes()]
 codex_roots=distinct(home/folder for home in codex_homes for folder in ('sessions','archived_sessions'))
 codex_counts=collections.Counter()
 codex_files=collections.defaultdict(set)
-for p,d in walk_codex(codex_roots,(b'"turn_context"',b'"session_meta"',b'"token_count"')):
-    if p not in prev:prev[p]=(0,)*len(fields);model=None;from_t3=False
-    try:
-        u=d.get('payload') or {}
-        if d.get('type') in ('turn_context','session_meta') and u.get('model'):model=u['model']
-        if d.get('type')=='session_meta':from_t3=str(u.get('originator') or '').lower().startswith(('t3code','t3-code','t3 code'))
-        if d.get('type')!='event_msg' or u.get('type')!='token_count':continue
-        info=(u.get('info') or {}).get('total_token_usage')
-        if not info:continue
-        curr=tuple(num(info.get(k)) for k in fields)
-        last=(u.get('info') or {}).get('last_token_usage') or {}
-        last_delta=tuple(num(last.get(k)) for k in fields)
-        identity=(str(d.get('timestamp')),curr)
-    except BAD:
-        skipped['records']+=1
-        continue
-    before=prev[p];prev[p]=curr
-    if before==curr or identity in seen:continue
-    seen.add(identity)
+@parser()
+def codex_line(d,state):
+    u=d.get('payload') or {}
+    if d.get('type') in ('turn_context','session_meta'):
+        if u.get('model'):state['model']=u['model']
+        if 'cwd' not in state and isinstance(u.get('cwd'),str):state['cwd']=u['cwd']
+    if d.get('type')=='session_meta':state['t3']=str(u.get('originator') or '').lower().startswith(('t3code','t3-code','t3 code'))
+    if d.get('type')!='event_msg' or u.get('type')!='token_count':return None
+    info=(u.get('info') or {}).get('total_token_usage')
+    if not info:return None
+    curr=[num(info.get(k)) for k in fields]
+    last=(u.get('info') or {}).get('last_token_usage') or {}
+    if state.get('last')==curr:return None
+    event=[d.get('timestamp'),curr,[num(last.get(k)) for k in fields],state.get('model'),1 if state.get('t3') else 0]
+    state['last']=curr
+    return event
+codex_paths=[('Codex',p) for suffix in ('.jsonl','.jsonl.zst') for root in codex_roots for p in tree(root,suffix)]
+def codex_events():
+    for e in entries('codex',codex_paths,(b'"turn_context"',b'"session_meta"',b'"token_count"'),codex_line,digest=True):
+        if e.live:files[e.path]
+        digests[e.path]=e.digest
+        before=(0,)*len(fields)
+        for when,curr,last_delta,model,from_t3 in e.events:
+            curr,last_delta=tuple(curr),tuple(last_delta)
+            identity=(str(when),curr)
+            start,before=before,curr
+            if start==curr or identity in seen:continue
+            seen.add(identity)
+            yield e,when if isinstance(when,(str,int,float)) else None,start,curr,last_delta,model,from_t3
+for e,when,before,curr,last_delta,model,from_t3 in codex_events():
+    p=e.path
     if curr[-1]<before[-1]: before=(0,)*len(fields)
     delta=tuple(c-a for c,a in zip(curr,before))
-    portions=[(delta,d.get('timestamp'))]
+    portions=[(delta,when)]
     if before == (0,)*len(fields):
         if last_delta != delta:
             if last_delta[-1]>0 and all(a>=b>=0 for a,b in zip(delta,last_delta)):
-                portions=[(last_delta,d.get('timestamp')),
+                portions=[(last_delta,when),
                           (tuple(a-b for a,b in zip(delta,last_delta)),None)]
             else:
                 portions=[(delta,None)]
     for (inp,rd,wr,out,total), stamp in portions:
         single_request = stamp and (inp,rd,wr,out,total) == last_delta
         tier = 'long' if single_request and inp > 272000 else ''
-        add('Codex',model,inp-rd-wr,rd,wr,0,out,total,stamp=stamp,tier=tier,path=p)
+        add('Codex',model,inp-rd-wr,rd,wr,0,out,total,stamp=stamp,tier=tier,path=p,project=project_of(e.project),live=e.live)
     total=delta[-1]
     if from_t3:via['Codex']+=total
     codex_counts[(p.suffix,model)]+=total
@@ -291,7 +317,7 @@ for p,d in walk_codex(codex_roots,(b'"turn_context"',b'"session_meta"',b'"token_
 for root in codex_roots:probes.append(['Codex',short(root),sum(1 for _ in tree(root,'.jsonl','.jsonl.zst'))])
 
 
-def rows_of(p,query):
+def rows_of(p,query,skipped):
     """Read one query. A locked or damaged database is skipped and counted."""
     try:
         with closing(readonly(p)) as db:yield from db.execute(query)
@@ -311,41 +337,48 @@ def pb(b):
         else:raise ValueError()
         out[k]=r
     return out
+@parser()
+def brain_line(d,state):
+    if d.get('source')!='MODEL' or 'input_tokens' not in d:return None
+    return [[d.get(k,0) for k in ('input_tokens','cache_read_tokens','output_tokens')],d.get('created_at')]
+def gem_rows(p,skipped):
+    found=[]
+    for idx,b in rows_of(p,'select idx,data from gen_metadata',skipped):
+        try:
+            a=pb(b); m=pb(a.get(1,b'')); u=pb(m.get(4,b''))
+            inp,rd,out=(u.get(i,0) for i in (2,5,3))
+            if inp+rd+out:found.append([idx,inp,rd,out,m.get(19,b'').decode(errors='replace')])
+        except BAD:skipped['records']+=1
+    return found
+def tables(kind,client,paths,load):
+    for p in paths:
+        e=store.table(kind,client,p,load)
+        if e:yield e
+    for e in store.gone(kind,paths):
+        kept.update(files=1)
+        yield e
 gem_seen=set()
 for flavor,client in [('antigravity','Antigravity'),('antigravity-ide','Antigravity IDE'),('antigravity-cli','Antigravity CLI')]:
-    g=h/'.gemini'/flavor/'conversations'
+    g=h/'.gemini'/flavor/'conversations'; brain=g.parent/'brain'
     gem_hours=collections.defaultdict(lambda: collections.defaultdict(set))
-    for p,d in walk(g.parent/'brain',(b'"input_tokens"',), 'transcript.jsonl'):
-        if d.get('source')!='MODEL' or 'input_tokens' not in d:
-            continue
-        signature=tuple(d.get(k,0) for k in ('input_tokens','cache_read_tokens','output_tokens'))
-        moment=usage_hour(d.get('created_at'))
-        if moment:
-            gem_hours[p.relative_to(g.parent/'brain').parts[0]][signature].add(moment)
-    for p in sorted(g.glob('*.db')):
-        for idx,b in rows_of(p,'select idx,data from gen_metadata'):
-            key=(p.stem,idx)
-            if key in gem_seen:
-                continue
+    for e in entries('brain-'+flavor,[(client,p) for p in tree(brain,'transcript.jsonl')],(b'"input_tokens"',),brain_line):
+        for signature,created in e.events:
+            moment=usage_hour(created) if isinstance(created,(str,int,float)) else None
+            if moment:gem_hours[e.path.relative_to(brain).parts[0]][tuple(signature)].add(moment)
+    for e in tables('gem-'+flavor,client,sorted(g.glob('*.db')),gem_rows):
+        for idx,inp,rd,out,model in e.events:
+            key=(e.path.stem,idx)
+            if key in gem_seen:continue
             gem_seen.add(key)
-    
-            try:
-                a=pb(b); m=pb(a.get(1,b'')); u=pb(m.get(4,b''))
-                inp,rd,out=(u.get(i,0) for i in (2,5,3))
-                if not inp+rd+out:continue
-                model=m.get(19,b'').decode(errors='replace')
-            except BAD:
-                skipped['records']+=1
-                continue
-            hours=gem_hours[p.stem][(inp,rd,out)]
+            hours=gem_hours[e.path.stem][(inp,rd,out)]
             add(client,model,inp,rd,0,0,out,
-                stamp=next(iter(hours)) if len(hours)==1 else None,path=p)
-    
-oc_path=h/'.local/share/opencode/opencode.db'
-if oc_path.is_file():
+                stamp=next(iter(hours)) if len(hours)==1 else None,path=e.path,live=e.live)
+
+def opencode_rows(p,skipped):
+    found=[]
     ses=collections.defaultdict(collections.Counter)
-    tables={row[0] for row in rows_of(oc_path,"select name from sqlite_master where type='table'")}
-    for sid,ts,data in rows_of(oc_path,"select session_id,time_created,data from session_message where type='assistant'") if 'session_message' in tables else ():
+    names={row[0] for row in rows_of(p,"select name from sqlite_master where type='table'",skipped)}
+    for sid,ts,data in rows_of(p,"select session_id,time_created,data from session_message where type='assistant'",skipped) if 'session_message' in names else ():
         try:
             d=json.loads(data); m=(d.get('model') or {}).get('id'); u=d.get('tokens') or {}; cache=u.get('cache') or {}
             inp,rd,wr=num(u.get('input')),num(cache.get('read')),num(cache.get('write')); out=num(u.get('output'))+num(u.get('reasoning'))
@@ -354,115 +387,114 @@ if oc_path.is_file():
             continue
         if inp+rd+wr+out:
             ses[sid].update(input=inp,read=rd,write=wr,output=out)
-            add('OpenCode message',m,inp,rd,wr,0,out,stamp=ts,path=oc_path)
+            found.append(['message',m,inp,rd,wr,out,ts])
             ses[sid].setdefault(('model',m),1)
-    for sid,model,inp,rd,wr,out in rows_of(oc_path,'select id,model,tokens_input,tokens_cache_read,tokens_cache_write,tokens_output+tokens_reasoning from session_v2') if {'session_v2','session_message'} <= tables else ():
+    for sid,model,inp,rd,wr,out in rows_of(p,'select id,model,tokens_input,tokens_cache_read,tokens_cache_write,tokens_output+tokens_reasoning from session_v2',skipped) if {'session_v2','session_message'} <= names else ():
         seen_session=ses[sid]
         diff=tuple(num(v)-seen_session[k] for k,v in zip(('input','read','write','output'),(inp,rd,wr,out)))
         if not any(diff):continue
         try:name=(json.loads(model) or {}).get('id') if model else None
         except BAD:name=None
         used=[k[1] for k in seen_session if isinstance(k,tuple)]
-        add('OpenCode session adjustment',name if used==[name] else None,diff[0],diff[1],diff[2],0,diff[3],path=oc_path,signed=True)
+        found.append(['session adjustment',name if used==[name] else None,*diff,None])
+    return found
+oc_path=h/'.local/share/opencode/opencode.db'
+for e in tables('opencode','OpenCode',[oc_path] if oc_path.is_file() else [],opencode_rows):
+    for what,m,inp,rd,wr,out,ts in e.events:
+        add('OpenCode '+what,m,inp,rd,wr,0,out,stamp=ts if isinstance(ts,(str,int,float)) else None,path=e.path,signed=what!='message',live=e.live)
 
-wb=h/'.workbuddy'; seen=set(); wb_project=collections.Counter()
-for p,d in walk(wb/'projects',(b'"total_tokens"',)):
-    try:
-        u=(d.get('message') or {}).get('usage') or {}
-        if 'total_tokens' not in u:continue
-        key=(str(d.get('sessionId')),str(d.get('id')))
-        if key in seen:continue
-        seen.add(key)
-        inp,rd,wr,out,total=[num(u.get(k)) for k in ('input_tokens','cache_read_input_tokens','cache_creation_input_tokens','output_tokens','total_tokens')]
-        model=(d.get('providerData') or {}).get('model')
-    except BAD:
-        skipped['records']+=1
-        continue
-    wb_project[(inp,out,total)]+=1
-    if total:add('WorkBuddy project',model,inp-rd-wr,rd,wr,0,out,total,stamp=d.get('timestamp'),path=p)
+wb=h/'.workbuddy'; wb_keys=set(); wb_project=collections.Counter()
+@parser()
+def workbuddy_line(d,state):
+    u=(d.get('message') or {}).get('usage') or {}
+    if 'total_tokens' not in u:return None
+    return [str(d.get('sessionId')),str(d.get('id')),*[num(u.get(k)) for k in ('input_tokens','cache_read_input_tokens','cache_creation_input_tokens','output_tokens','total_tokens')],
+            (d.get('providerData') or {}).get('model'),d.get('timestamp') if isinstance(d.get('timestamp'),(str,int,float)) else None]
+for e in entries('workbuddy',[('WorkBuddy',p) for p in tree(wb/'projects','.jsonl')],(b'"total_tokens"',),workbuddy_line):
+    for session,ident,inp,rd,wr,out,total,model,when in e.events:
+        if (session,ident) in wb_keys:continue
+        wb_keys.add((session,ident))
+        wb_project[(inp,out,total)]+=1
+        if total:add('WorkBuddy project',model,inp-rd-wr,rd,wr,0,out,total,stamp=when,path=e.path,live=e.live)
+@parser(False)
+def workbuddy_log(b,state):
+    def f(k):
+        m=re.search(rb'"'+k+rb'"\s*:\s*"([^"]*)"',b)
+        return m[1].decode(errors='ignore') if m else ''
+    inp,out,total=(int(f(k) or 0) for k in (b'prompt_tokens',b'completion_tokens',b'total_tokens'))
+    if not total or f(b'model')!='wb-lite':return None
+    return [inp,out,total,f(b'conversation_request_id'),f(b'message_id')]
+def small(p):
+    try:return p.stat().st_size<=150_000_000
+    except OSError:return False
 wb_seen=set()
-for p in tree(wb/'logs','.log'):
-    try:
-        if p.stat().st_size>150_000_000:continue
-    except OSError:continue
-    for b in lines(p):
-        if b'"prompt_tokens"' not in b:continue
-        def f(k):
-            m=re.search(rb'"'+k+rb'"\s*:\s*"([^"]*)"',b)
-            return m[1].decode(errors='ignore') if m else ''
-        try:inp,out,total=(int(f(k) or 0) for k in (b'prompt_tokens',b'completion_tokens',b'total_tokens'))
-        except ValueError:
-            skipped['records']+=1
-            continue
-        k=(inp,out,total); model=f(b'model')
-        if not total or k in wb_project or model!='wb-lite':continue
-        req=(f(b'conversation_request_id'),f(b'message_id'))
-        if req in wb_seen:continue
-        wb_seen.add(req)
-        add('WorkBuddy title', 'WB Lite',inp,0,0,0,out,total,path=p)
+for e in entries('workbuddy-log',[('WorkBuddy',p) for p in tree(wb/'logs','.log') if small(p)],(b'"prompt_tokens"',),workbuddy_log):
+    for inp,out,total,*req in e.events:
+        if (inp,out,total) in wb_project or tuple(req) in wb_seen:continue
+        wb_seen.add(tuple(req))
+        add('WorkBuddy title', 'WB Lite',inp,0,0,0,out,total,path=e.path,live=e.live)
 
-dsh=h/'.dsh/sessions'
-for path in tree(dsh,'.zstd'):
-    seen_sequences=set()
-    model=None
-    for line in lines(path):
-        if not line.strip():
-            continue
-        try:
-            record=json.loads(line)
-            data=record.get('data') or {}
-            kind=record.get('type')
-            if kind=='request/context':
-                model=data.get('model')
-            if kind=='assistant/message':
-                usage=data.get('usage')
-            elif kind=='assistant/attempt':
-                usage=next((item['chunk']['usage'] for item in data.get('stream') or []
-                            if ((item.get('chunk') or {}).get('usage') or {}).get('totalTokens') is not None),None)
-            else:
-                continue
-            seq=record.get('seq')
-            if not usage or not num(usage.get('totalTokens')) or seq in seen_sequences:
-                continue
-            if seq is not None:
-                seen_sequences.add(seq)
-            inp,rd,wr,out,total=[num(usage.get(k)) for k in ('inputTokens','cacheReadTokens','cacheWriteTokens','outputTokens','totalTokens')]
-        except (*BAD,RecursionError):
-            skipped['records']+=1
-            continue
-        add('DeepSeek Harness',model,inp,rd,wr,0,out,total,stamp=record.get('time'),tier=haiku_tier(model,inp+rd+wr),path=path)
-qoder_seen=set()
-for p,d in walk(h/'.qoder-cn/projects',(b'"input_tokens"',)):
-    if d.get('type')!='assistant':
-        continue
+@parser()
+def harness_line(record,state):
+    data=record.get('data') or {}
+    kind=record.get('type')
+    if kind=='request/context':state['model']=data.get('model')
+    if kind=='assistant/message':usage=data.get('usage')
+    elif kind=='assistant/attempt':
+        usage=next((item['chunk']['usage'] for item in data.get('stream') or []
+                    if ((item.get('chunk') or {}).get('usage') or {}).get('totalTokens') is not None),None)
+    else:return None
+    if not usage or not num(usage.get('totalTokens')):return None
+    when=record.get('time')
+    return [record.get('seq'),state.get('model'),*[num(usage.get(k)) for k in ('inputTokens','cacheReadTokens','cacheWriteTokens','outputTokens','totalTokens')],
+            when if isinstance(when,(str,int,float)) else None]
+harness_seen=set()
+for e in entries('harness',[('DeepSeek Harness',p) for p in tree(h/'.dsh/sessions','.zstd')],(b'request/context',b'assistant/'),harness_line,replace=True):
+    if not e.live and any(name==e.path.name for name,_ in harness_seen):continue
+    harness_seen.add((e.path.name,None))
+    sequences=set()
+    for seq,model,inp,rd,wr,out,total,when in e.events:
+        if seq is not None and str(seq) in sequences:continue
+        sequences.add(str(seq))
+        add('DeepSeek Harness',model,inp,rd,wr,0,out,total,stamp=when,tier=haiku_tier(model,inp+rd+wr),path=e.path,live=e.live)
+@parser()
+def qoder_line(d,state):
+    if 'cwd' not in state and isinstance(d.get('cwd'),str):state['cwd']=d['cwd']
+    if d.get('type')!='assistant':return None
     message=d.get('message') if isinstance(d.get('message'),dict) else {}
     usage=message.get('usage') if isinstance(message.get('usage'),dict) else {}
     key=message.get('id') or d.get('uuid')
-    if not key or key in qoder_seen:
-        continue
-    inp,read,write,out=[num(usage.get(k)) for k in ('input_tokens','cache_read_input_tokens','cache_creation_input_tokens','output_tokens')]
-    if inp+read+write+out:
+    counts=[num(usage.get(k)) for k in ('input_tokens','cache_read_input_tokens','cache_creation_input_tokens','output_tokens')]
+    return [str(key),message.get('model'),*counts,d.get('timestamp') if isinstance(d.get('timestamp'),(str,int,float)) else None] if key and any(counts) else None
+qoder_seen=set()
+for e in entries('qoder',[('Qoder CN',p) for p in tree(h/'.qoder-cn/projects','.jsonl')],(b'"input_tokens"',),qoder_line):
+    for key,model,inp,read,write,out,when in e.events:
+        if key in qoder_seen:continue
         qoder_seen.add(key)
-        add('Qoder CN',message.get('model'),inp,read,write,0,out,stamp=d.get('timestamp'),path=p)
+        add('Qoder CN',model,inp,read,write,0,out,stamp=when,path=e.path,project=project_of(e.project),live=e.live)
+store.commit()
 stamp=datetime.datetime.now(tz).isoformat(timespec='seconds')
-payload={'stamp':stamp,'rows':[{**r,'components':{tier:dict(v) for (model,tier),v in totals.items() if model==r['model']}} for r in scope]}
+offset=datetime.datetime.now(tz).utcoffset()
+minutes=int(offset.total_seconds()//60)
+zone='UTC%s%d'%('-' if minutes<0 else '+',abs(minutes)//60)+(':%02d'%(abs(minutes)%60) if minutes%60 else '')
+payload={'stamp':stamp,'zone':zone,'rows':scope,'loose':[[*k,dict(v)] for k,v in loose.items()]}
 
 payload['audit'] = {short(p): [digests.get(p), {m:[v['read'],v['other']] for m,v in models.items()}] for p,models in files.items()}
-payload['periods'] = {interval:[[[m,t,dict(v)] for (m,t),v in periods[(interval,side)].items()] for side in (0,1)] for interval in windows}
+payload['periods'] = {interval:[[[m,t,d,dict(v)] for (m,t,d),v in periods[(interval,side)].items()] for side in (0,1)] for interval in windows}
 payload['cutoff'] = anchor.isoformat(timespec='seconds')
 payload['clients'] = {client:dict(files=len(client_paths[client]),read=v['read'],other=v['total']-v['read'],
     models={m:[u['read'],u['total']-u['read']] for m,u in client_models[client].items()}) for client,v in sources.items()}
-payload['excluded'] = sum(v['total'] for (model,_),v in totals.items() if model not in target)
 payload['codex'] = {ext: sum(v for (suffix,model),v in codex_counts.items()
                              if suffix == ext)
                     for ext in ('.jsonl','.zst')}
 payload['codexFiles'] = {ext:len(paths) for ext,paths in codex_files.items()}
-payload['hourly'] = {hour:[[model,tier,dict(usage)] for (model,tier),usage in groups.items()]
+payload['hourly'] = {hour:[[*k,dict(usage)] for k,usage in groups.items()]
                      for hour,groups in sorted(hourly.items())}
 payload['undated'] = undated
 payload['skipped'] = dict(skipped)
 payload['probes'] = probes
 payload['via'] = dict(via)
+payload['kept'] = dict(kept)
 payload['detected'] = {name:any(p.exists() for p in paths) for name,paths in {
     'T3 Code':[h/'.t3'],
     'Kiro':[h/'.kiro',h/'Library/Application Support/Kiro']}.items()}

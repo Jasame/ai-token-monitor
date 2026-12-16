@@ -13,6 +13,8 @@ import sys
 import tempfile
 import time
 import unittest
+import urllib.error
+import urllib.parse
 import urllib.request
 from pathlib import Path
 
@@ -47,6 +49,7 @@ class Case(unittest.TestCase):
         self.home.mkdir()
         self.env = {k: v for k, v in os.environ.items() if k not in ('CLAUDE_CONFIG_DIR', 'CODEX_HOME', 'T3CODE_HOME')}
         self.env['HOME'] = str(self.home)
+        self.env['MONITOR_HISTORY'] = str(self.home.parent/'history.sqlite3')
 
     def write(self, path, *records):
         target = self.home/path
@@ -209,13 +212,140 @@ class ClaudeLocations(Case):
         self.assertEqual((result['total'], result['clients']), (0, {}))
 
 
+class History(Case):
+    """Counts stay when a client deletes, rewrites, extends or compresses its logs."""
+    def test_deleted_logs_stay_counted(self):
+        a = self.write('.claude/projects/p/a.jsonl', claude('a'), claude('b'))
+        self.write('.claude/projects/p/b.jsonl', claude('c'))
+        before = self.report()
+        a.unlink()
+        after = self.report()
+        self.assertEqual((before['total'], after['total']), (3*135, 3*135))
+        self.assertEqual(before['series'], after['series'])
+        self.assertEqual(after['kept'], {'files': 1, 'tokens': 270})
+
+    def test_only_new_lines_are_read_and_nothing_is_counted_twice(self):
+        path = self.write('.claude/projects/p/a.jsonl', claude('a'))
+        self.assertEqual(self.report()['total'], 135)
+        # A line that is still being written counts once it is complete, and only once.
+        line = json.dumps(claude('b'), separators=(',', ':'))
+        with path.open('a') as stream:
+            stream.write(line[:60])
+        self.assertEqual(self.report()['total'], 135)
+        with path.open('a') as stream:
+            stream.write(line[60:])
+        self.assertEqual(self.report()['total'], 270)
+        with path.open('a') as stream:
+            stream.write('\n'+line+'\n'+json.dumps(claude('c'), separators=(',', ':'))+'\n')
+        self.assertEqual(self.report()['total'], 3*135)
+
+    def test_codex_running_totals_continue_across_scans(self):
+        path = self.write('.codex/sessions/a.jsonl', context('gpt-6-luna', cwd=str(self.home/'code/app')), codex(30, 20, 0, 10))
+        self.assertEqual(self.report()['total'], 30)
+        later = codex(50, 35, 0, 15, (NOW+datetime.timedelta(minutes=5)).isoformat())
+        with path.open('a') as stream:
+            stream.write(json.dumps(later, separators=(',', ':'))+'\n')
+        result = self.report()
+        self.assertEqual(result['total'], 50)
+        self.assertEqual(result['cube']['projects'], ['~/code/app'])
+        # The same session in the archive, then the original is gone.
+        target = self.home/'.codex/archived_sessions/a.jsonl'
+        target.parent.mkdir(parents=True)
+        path.rename(target)
+        self.assertEqual(self.report()['total'], 50)
+
+    def test_rewritten_log_keeps_the_old_records(self):
+        self.write('.claude/projects/p/a.jsonl', claude('a'), claude('b'))
+        self.report()
+        self.write('.claude/projects/p/a.jsonl', claude('b'), claude('c', counts=(1, 1, 1, 1)))
+        self.assertEqual(self.report()['total'], 2*135+4)
+
+    def test_damaged_history_is_replaced(self):
+        self.write('.claude/projects/p/a.jsonl', claude('a'))
+        Path(self.env['MONITOR_HISTORY']).write_text('not a database, just text that is long enough to look like a header')
+        self.assertEqual(self.report()['total'], 135)
+
+    def test_no_conversation_text_is_stored(self):
+        record = claude('a')
+        record['message']['content'] = [dict(type='text', text='private words')]
+        self.write('.claude/projects/p/a.jsonl', record)
+        self.report()
+        sys.path.insert(0, str(ROOT))
+        import logs
+        with sqlite3.connect(self.env['MONITOR_HISTORY']) as db:
+            for row in db.execute('SELECT * FROM parsed'):
+                text = ' '.join(str(logs.unpack(v) if isinstance(v, bytes) else v) for v in row)
+                self.assertNotIn('private words', text)
+
+
+class Projects(Case):
+    def test_subfolders_and_worktrees_belong_to_the_repository(self):
+        app = self.home/'code/app'
+        (app/'.git').mkdir(parents=True)
+        (app/'web').mkdir()
+        self.write('.claude/projects/p/a.jsonl', claude('a', cwd=str(app)))
+        self.write('.claude/projects/p/b.jsonl', claude('b', cwd=str(app/'web')))
+        self.write('.claude/projects/p/c.jsonl', claude('c', cwd=str(app/'.claude/worktrees/x/web')))
+        self.write('.claude/projects/p/d.jsonl', claude('d'))
+        cube = self.report()['cube']
+        found = {}
+        for _, _, project, _, read, other, *_ in cube['facts']:
+            name = cube['projects'][project]
+            found[name] = found.get(name, 0)+read+other
+        self.assertEqual(found, {'~/code/app': 3*135, '': 135})
+
+
+class Prices(Case):
+    def test_usage_is_priced_with_the_rate_of_its_day(self):
+        use = dict(input=10**6, read=0, write5=0, write60=0, output=0, adjustment=0, total=10**6)
+        hours = {day+'T10': [['Gemini 3.8 Flash', '', None, 'Antigravity', use]] for day in ('2026-12-31', '2027-01-01')}
+        source = dict(stamp='2027-01-02T00:00:00+08:00', cutoff='', zone='UTC+8', rows=[dict(model='Gemini 3.8 Flash')], hourly=hours,
+                      loose=[['Gemini 3.8 Flash', '', None, 'Antigravity', use]], undated=10**6, codex={}, codexFiles={}, clients={}, skipped={},
+                      probes=[], via={}, detected={}, kept={}, audit={}, periods={'1': [[['Gemini 3.8 Flash', '', '2027-01-01', use]], []]})
+        raw = subprocess.run([sys.executable, '-B', 'estimate.py'], input=json.dumps(source).encode(), check=True, stdout=subprocess.PIPE, cwd=ROOT).stdout
+        result = json.loads(raw)
+        self.assertEqual([result['series'][h][3] for h in sorted(result['series'])], [.75, 1.5])
+        self.assertEqual(result['low'], .75+1.5+.75)
+        self.assertEqual(result['periods']['1'][0]['Gemini 3.8 Flash'][3], 1.5)
+        self.assertIn('2027-01-01', [r.get('since') for r in result['rates']])
+
+
+class Budgets(unittest.TestCase):
+    def report(self, today, earlier=0):
+        return dict(stamp='2026-12-17T12:00:00+08:00', series={'2026-12-17T09': [0, 0, today, 0, 0], '2026-12-10T09': [0, 0, earlier, 0, 0]})
+
+    def test_each_level_is_reported_once(self):
+        import glance
+        settings = {**glance.DEFAULTS, 'daily': 10, 'sent': {}}
+        self.assertEqual(glance.alerts(self.report(5), settings), [])
+        self.assertEqual([a[:2] for a in glance.alerts(self.report(8.5), settings)], [('daily', 80)])
+        self.assertEqual(glance.alerts(self.report(9), settings), [])
+        self.assertEqual([a[:2] for a in glance.alerts(self.report(12), settings)], [('daily', 100)])
+        self.assertEqual(glance.alerts(self.report(12), settings), [])
+        settings['daily'] = 5  # A new limit may report again.
+        self.assertEqual([a[:2] for a in glance.alerts(self.report(12), settings)], [('daily', 100)])
+
+    def test_forecast(self):
+        import glance
+        state = glance.budget(self.report(1, 14), glance.DEFAULTS)
+        # 14 USD over the last seven days is 2 a day: 15 so far, 1 left today, 14 days at 2.
+        self.assertEqual((state['month'], state['pace'], state['forecast']), (15, 2, 44))
+
+    def test_settings_accept_only_sensible_values(self):
+        import glance
+        self.assertEqual(glance.clean({'daily': 5, 'lang': 'en', 'notify': False}), {'daily': 5.0, 'lang': 'en', 'notify': False})
+        for bad in ({'daily': -1}, {'daily': True}, {'monthly': 'x'}, {'monthly': float('nan')}, {'lang': 'fr'}, {'notify': 1}, {'path': '/'}):
+            with self.assertRaises(ValueError):
+                glance.clean(bad)
+
+
 class EndToEnd(Case):
     def test_server_reaches_a_live_snapshot(self):
         self.write('.codex/sessions/a.jsonl', context('gpt-6.2-sol'), codex(1000))
         self.write('.claude/projects/p/a.jsonl', claude('a'))
         app = self.home/'app'
         shutil.copytree(ROOT, app, ignore=shutil.ignore_patterns('.git', 'tests', '*.sqlite*', '__pycache__'))
-        with subprocess.Popen([sys.executable, '-B', 'server.py', '--port', '0'], cwd=app, env=self.env,
+        with subprocess.Popen([sys.executable, '-B', 'server.py', '--port', '0', '--no-menubar'], cwd=app, env=self.env,
                               stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True) as server:
             try:
                 url = server.stdout.readline().split()[-1]
@@ -227,11 +357,32 @@ class EndToEnd(Case):
                     time.sleep(.25)
                 self.assertEqual(state['phase'], 'live')
                 self.assertEqual(state['snapshot']['total'], 1135)
-                for page in ('/', '/models', '/sources', '/pricing', '/trends', '/activity', '/audit'):
+                with urllib.request.urlopen(url+'/api/snapshot?have='+urllib.parse.quote(state['stamp'])) as answer:
+                    self.assertIsNone(json.load(answer)['snapshot'])
+                with urllib.request.urlopen(url+'/api/glance') as answer:
+                    self.assertEqual(json.load(answer)['day']['tokens'], sum(sum(p[:2]) for h, p in state['snapshot']['series'].items() if h[:10] == state['stamp'][:10]))
+                self.check_settings(url)
+                for page in ('/', '/models', '/projects', '/sources', '/pricing', '/trends', '/activity', '/audit'):
                     with urllib.request.urlopen(url+page) as answer:
                         self.assertEqual(answer.status, 200)
             finally:
                 server.terminate()
+
+
+    def check_settings(self, url):
+        def post(body, **headers):
+            request = urllib.request.Request(url+'/api/settings', data=json.dumps(body).encode(), headers={'Content-Type': 'application/json', **headers})
+            try:
+                with urllib.request.urlopen(request) as answer:
+                    return answer.status
+            except urllib.error.HTTPError as error:
+                error.close()
+                return error.code
+        self.assertEqual(post({'monthly': 50, 'notify': False}, Origin=url), 200)
+        self.assertEqual(post({'monthly': 60}, Origin='http://example.com'), 403)
+        self.assertEqual(post({'monthly': 60}, **{'Content-Type': 'text/plain'}), 400)
+        self.assertEqual(post({'unknown': 1}), 400)
+        self.assertEqual(json.loads((self.home/'app/settings.json').read_text())['monthly'], 50)
 
 
 @unittest.skipUnless(sys.platform == 'darwin', 'macOS installer')
@@ -291,10 +442,35 @@ class Pages(unittest.TestCase):
         server = (root/'server.py').read_text()
         listed = re.search(r'files = """(.*?)"""', (root/'install.py').read_text(), re.S).group(1).split()
         served = {p.name for p in root.iterdir() if p.suffix in ('.html', '.js', '.css')}
-        self.assertEqual(served, {n for n in listed if not n.endswith('.py')})
+        self.assertEqual(served, {n for n in listed if not n.endswith(('.py', '.swift'))})
         for page in root.glob('*.html'):
             for link in re.findall(r'(?:src|href)="(/[^"?]*)"', page.read_text()):
                 self.assertIn('"'+link+'"', server, page.name)
+
+
+    def test_every_chinese_text_has_an_english_one(self):
+        import re
+        from html.parser import HTMLParser
+        chinese = re.compile('[\u4e00-\u9fff]')
+        known = set(re.findall(r'"((?:[^"\\\\]|\\\\.)*)": "', (ROOT/'i18n.js').read_text()))
+        needed = set()
+
+        class Reader(HTMLParser):
+            def handle_starttag(self, tag, attrs):
+                needed.update(value for _, value in attrs if value)
+
+            def handle_data(self, data):
+                needed.add(data.strip())
+        for page in ROOT.glob('*.html'):
+            Reader().feed(page.read_text())
+        for script in ROOT.glob('*.js'):
+            if script.name != 'i18n.js':
+                needed.update(re.findall(r'"([^"\n]*)"', script.read_text()))
+        for name in ('estimate.py', 'audit.py'):
+            needed.update(re.findall(r"'([^'\n]*)'", (ROOT/name).read_text()))
+        missing = {text for text in needed if chinese.search(text)}-known-{' 亿', ' 万', '中', '请选择先后两次不同采样', '找不到所选采样'}
+        self.assertEqual(missing, set())
+
 
 if __name__ == '__main__':
     unittest.main()

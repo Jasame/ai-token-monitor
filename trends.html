@@ -4,50 +4,37 @@
 <meta charset="utf-8">
 <meta name="color-scheme" content="light dark">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>趋势对比 · AI Token Monitor</title>
+<title>趋势 · AI Token Monitor</title>
+<script src="/i18n.js"></script>
 <script src="/analytics.js"></script>
 <link rel="stylesheet" href="/style.css">
+<script src="/range.js" defer></script>
 <script src="/trend.js" defer></script>
 <script src="/app.js" defer></script>
 </head>
-<body>
-<main><nav aria-label="主要页面"><a class="brand" href="/" aria-label="AI Token Monitor 首页"><span aria-hidden="true"><i></i><i></i><i></i></span>AI Token Monitor</a><div class="links"><a href="/">总览</a><a href="/trends" aria-current="page">趋势</a><a href="/activity">日历</a><a href="/models">模型</a><span class="gap" aria-hidden="true"></span><a href="/sources">来源</a><a href="/pricing">价格</a><a href="/audit">核对</a></div><div class="appearance seg" role="group" aria-label="外观"><button data-mode="system" title="跟随系统" aria-label="跟随系统"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 4h18v13H3z M12 17v3 M8 20h8"/></svg></button><button data-mode="light" title="浅色" aria-label="浅色"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M17 12a5 5 0 1 1-10 0 5 5 0 1 1 10 0 M12 2v2 M12 20v2 M2 12h2 M20 12h2 M5 5l1.5 1.5 M17.5 17.5L19 19 M5 19l1.5-1.5 M17.5 6.5L19 5"/></svg></button><button data-mode="dark" title="深色" aria-label="深色"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20.5 15A9 9 0 0 1 9 3.5 9 9 0 1 0 20.5 15Z"/></svg></button></div></nav>
-<header class="mast">
-  <div><h1>趋势对比</h1></div>
-  <div class="status" role="status"><span id="phase">正在连接</span><small id="stamp">等待首次采样</small></div>
-</header>
+<body data-range="7">
+<main>
+<nav aria-label="主要页面"><a class="brand" href="/" aria-label="AI Token Monitor 首页"><span aria-hidden="true"><i></i><i></i><i></i></span>AI Token Monitor</a><div class="links"><a href="/">总览</a><a href="/trends" aria-current="page">趋势</a><a href="/activity">日历</a><a href="/models">模型</a><a href="/projects">项目</a><span class="gap" aria-hidden="true"></span><a href="/sources">来源</a><a href="/pricing">价格</a><a href="/audit">核对</a></div><button type="button" id="language" aria-label="切换语言 Switch language"></button><div class="appearance seg" role="group" aria-label="外观"><button type="button" data-mode="system" title="跟随系统" aria-label="跟随系统"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 4h18v13H3z M12 17v3 M8 20h8"/></svg></button><button type="button" data-mode="light" title="浅色" aria-label="浅色"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M17 12a5 5 0 1 1-10 0 5 5 0 1 1 10 0 M12 2v2 M12 20v2 M2 12h2 M20 12h2 M5 5l1.5 1.5 M17.5 17.5L19 19 M5 19l1.5-1.5 M17.5 6.5L19 5"/></svg></button><button type="button" data-mode="dark" title="深色" aria-label="深色"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20.5 15A9 9 0 0 1 9 3.5 9 9 0 1 0 20.5 15Z"/></svg></button></div></nav>
+<header class="mast"><h1>趋势对比</h1><div class="status" role="status"><span id="phase">正在连接</span><small id="stamp">等待首次采样</small></div></header>
 <p id="sample-notice" class="sample-notice" role="status" hidden></p>
+<div id="range" class="range page-range"></div>
 <section class="panel trends" aria-labelledby="trend-title">
-  <div class="section-head">
-    <div><h2 id="trend-title">用量与费用趋势</h2><p class="quiet" id="trend-period">UTC+8</p></div>
-    <div class="trend-controls">
-      <label>趋势模型<select id="trend-model" disabled><option value="">全部模型</option></select></label>
-      <label id="trend-compare-control" hidden>添加对比模型
-        <select id="trend-compare"><option value="">选择具体版本</option></select>
-      </label>
-      <div class="trend-ranges seg" role="group" aria-label="趋势时间范围">
-      <button type="button" data-range="today" aria-pressed="true">今天</button>
-      <button type="button" data-range="7" aria-pressed="false">近 7 天</button>
-      <button type="button" data-range="30" aria-pressed="false">近 30 天</button>
-      </div>
-    </div>
-  </div>
-  <div id="trend-comparisons" class="trend-comparisons" aria-label="对比模型" hidden></div>
-  <div class="legend trend-legend"><span><i></i>缓存读取 · 实线</span><span><i></i>其余 tokens · 虚线</span></div>
-  <ul id="trend-model-legend" class="trend-model-legend" aria-label="模型图例" hidden></ul>
-  <div class="trend-charts">
-    <div class="trend-chart"><h3>用量 · tokens</h3><svg id="trend-usage" role="img" aria-label="缓存读取与其余 tokens 用量趋势"></svg></div>
-    <div class="trend-chart"><h3>API 估价 · USD</h3><svg id="trend-cost" role="img" aria-label="缓存读取与其余 tokens 的费用趋势"></svg></div>
-  </div>
-  <div class="trend-inspect">
-    <label for="trend-point">查看时点</label><input type="range" id="trend-point" min="0" max="0" value="0">
-    <output id="trend-values" for="trend-point">等待首次采样</output>
-  </div>
-  <p class="quiet note" id="trend-note">趋势按本机日志中的时间归集。</p>
-</section>
-
+<div class="section-head"><div><h2 id="trend-title">用量与费用趋势</h2><p class="quiet" id="trend-period"></p></div>
+<div class="trend-controls"><label>分类<select id="trend-dim"><option value="model">模型</option><option value="project">项目</option><option value="client">工具</option></select></label>
+<label>查看<select id="trend-model" disabled><option value="">全部</option></select></label>
+<label id="trend-compare-control" hidden>添加对比<select id="trend-compare"><option value="">选择要对比的</option></select></label></div></div>
+<div id="trend-comparisons" class="trend-comparisons" aria-label="对比项" hidden></div>
+<div class="legend trend-legend"><span><i></i>缓存读取 · 实线</span><span><i></i>其余 tokens · 虚线</span></div>
+<ul id="trend-model-legend" class="trend-model-legend" aria-label="图例" hidden></ul>
+<div class="trend-charts">
+<div class="trend-chart"><h3>用量 · tokens</h3><svg id="trend-usage" role="img" aria-label="缓存读取与其余 tokens 用量趋势"></svg></div>
+<div class="trend-chart"><h3>API 估价 · USD</h3><svg id="trend-cost" role="img" aria-label="缓存读取与其余 tokens 的费用趋势"></svg></div></div>
+<div class="trend-inspect"><label for="trend-point">查看时点</label><input type="range" id="trend-point" min="0" max="0" value="0"><output id="trend-values" for="trend-point">等待首次采样</output></div>
+<p class="quiet note" id="trend-note"></p></section>
 <section class="panel rhythm"><div class="section-head"><h2>时段分布</h2><select aria-label="时段指标" id="rhythm-metric"><option value="0">用量 · tokens</option><option value="2">费用 · USD（谷价）</option></select></div>
-<p class="quiet">所选模型合计 · 每格一小时，颜色越鲜明数值越高</p><div class="table-scroll"><div id="rhythm"></div></div><p id="rhythm-detail" class="quiet" aria-live="polite"></p></section>
-<section id="period-change" class="panel"><h2>费用环比 · USD（谷价）</h2><p id="period-summary"></p><p id="period-bounds" class="quiet"></p><p id="period-unpriced" class="quiet"></p><div class="table-scroll"><table><thead><tr><th>模型</th><th>本期费用</th><th>上期费用</th><th>缓存读取差额</th><th>其余费用差额</th><th>总差额</th></tr></thead><tbody></tbody></table></div></section><footer>仅本机 · UTC+8</footer></main>
+<p class="quiet" id="rhythm-about"></p><div class="table-scroll"><div id="rhythm"></div></div><p id="rhythm-detail" class="quiet" aria-live="polite"></p></section>
+<section id="period-change" class="panel"><h2>和之前同样长的一段比 · USD（谷价）</h2><p id="period-summary"></p><p id="period-bounds" class="quiet"></p><p id="period-unpriced" class="quiet"></p><div class="table-scroll"><table><thead><tr><th>名称</th><th>这段费用</th><th>之前费用</th><th>缓存读取差额</th><th>其余费用差额</th><th>总差额</th></tr></thead><tbody></tbody></table></div></section>
+<footer>数据只在这台 Mac 上。费用是按 API 价格折算的估值，不是账单。</footer>
+</main>
 </body>
 </html>

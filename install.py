@@ -16,9 +16,10 @@ destination = home / 'Library/Application Support/AI Token Monitor'
 plist = home / 'Library/LaunchAgents' / (label + '.plist')
 domain = f'gui/{os.getuid()}'
 job = domain + '/' + label
-files = """server.py collect.py estimate.py audit.py names.py
-index.html activity.html trends.html models.html audit.html sources.html pricing.html
-app.js stage.js insights.js trend.js audit.js analytics.js style.css""".split()
+files = """server.py collect.py estimate.py audit.py names.py logs.py glance.py menubar.swift
+index.html activity.html trends.html models.html projects.html audit.html sources.html pricing.html
+i18n.js app.js stage.js range.js insights.js projects.js trend.js audit.js analytics.js style.css""".split()
+helper = 'menubar'  # Built on this Mac from menubar.swift.
 
 
 def check():
@@ -31,6 +32,21 @@ def check():
     if (compressed or any((home/'.dsh/sessions').rglob('*.zstd'))) and not shutil.which('zstd'):
         sys.exit('压缩日志需要 zstd，请安装后重试。')
     print('环境检查通过')
+
+
+def build(target):
+    """Build the menu bar helper. Without Apple's command line tools the monitor works without it."""
+    target.unlink(missing_ok=True)
+    try:
+        # Asking xcode-select first avoids the system dialog that offers to install the tools.
+        subprocess.run(['xcode-select','-p'],check=True,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+        subprocess.run(['xcrun','swiftc','-O',str(root/'menubar.swift'),'-o',str(target)],check=True,timeout=300,
+                       stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+        return True
+    except (OSError,subprocess.SubprocessError):
+        target.unlink(missing_ok=True)
+        print('没有可用的 Swift 编译工具，跳过菜单栏图标，其他功能不受影响。')
+        return False
 
 
 def environment(current=None):
@@ -64,9 +80,10 @@ def upgrade():
         sys.exit('同名登录项不是由本工具安装的，已停止，未做改动。')
     backup=destination/('previous-'+time.strftime('%Y%m%d-%H%M%S'))
     backup.mkdir(mode=0o700)
-    for name in files:
+    for name in [*files,helper]:
         if (destination/name).is_file():
             shutil.copy2(destination/name,backup/name)
+    built=build(destination/(helper+'.new'))
     old=plist.read_bytes()
     (backup/plist.name).write_bytes(old)
     config['EnvironmentVariables']=environment(config.get('EnvironmentVariables'))
@@ -74,13 +91,17 @@ def upgrade():
     try:
         for name in files:
             shutil.copyfile(root/name,destination/name)
+        if built:
+            os.replace(destination/(helper+'.new'),destination/helper)
+        else:
+            (destination/helper).unlink(missing_ok=True)
         plist.write_bytes(plistlib.dumps(config))
         launch()
     except Exception:
         stop()
-        for name in files:
+        for name in [*files,helper]:
             if (backup/name).is_file():
-                shutil.copyfile(backup/name,destination/name)
+                shutil.copy2(backup/name,destination/name)
             else:
                 (destination/name).unlink(missing_ok=True)
         plist.write_bytes(old)
@@ -108,13 +129,14 @@ def install():
     try:
         for name in files:
             shutil.copyfile(root/name,destination/name)
+        build(destination/helper)
         with plist.open('xb') as stream:
             plistlib.dump(config,stream)
         launch()
     except Exception:
         if plist.exists() and plist.read_bytes()==plistlib.dumps(config):
             plist.unlink()
-        for name in files:
+        for name in [*files,helper]:
             (destination/name).unlink(missing_ok=True)
         if not any(destination.iterdir()):
             destination.rmdir()
