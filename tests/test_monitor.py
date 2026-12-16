@@ -2,6 +2,7 @@
 
 Run from the repository root: python3 -B -m unittest discover -s tests
 """
+import contextlib
 import datetime
 import json
 import os
@@ -277,7 +278,7 @@ class History(Case):
         self.report()
         sys.path.insert(0, str(ROOT))
         import logs
-        with sqlite3.connect(self.env['MONITOR_HISTORY']) as db:
+        with contextlib.closing(sqlite3.connect(self.env['MONITOR_HISTORY'])) as db:
             for row in db.execute('SELECT * FROM parsed'):
                 text = ' '.join(str(logs.unpack(v) if isinstance(v, bytes) else v) for v in row)
                 self.assertNotIn('private words', text)
